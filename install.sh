@@ -149,6 +149,12 @@ torrc_add() {
   printf '%s\n' "$missing" >> "$f"; TORRC_CHANGED=1
 }
 
+# set_icon <png> <file>: gives the file that picture as its Finder icon. Cosmetic, so a failure is silent.
+set_icon() {
+  [ -f "$1" ] && ! dry || return 0
+  osascript -l JavaScript -e 'function run(a) { ObjC.import("AppKit"); return $.NSWorkspace.sharedWorkspace.setIconForFileOptions($.NSImage.alloc.initWithContentsOfFile(a[0]), a[1], 0) }' "$1" "$2" >/dev/null 2>&1 || true
+}
+
 # write_command <kit> <desktop-dir>: Lokal.command, two lines, backing up what was there (and the legacy Local Agent.command).
 write_command() {
   local kit=$1 d=$2 f="$2/Lokal.command" old="$2/Local Agent.command" want
@@ -158,12 +164,14 @@ write_command() {
   [ ! -e "$old" ] || keep "$old"
   if [ -e "$f" ] && [ "$(cat "$f")" = "$want" ]; then
     if [ -x "$f" ]; then already "$f"; else run chmod +x "$f" || deskfail; fi
+    set_icon "$kit/scripts/icon.png" "$f"
     return 0
   fi
   [ ! -e "$f" ] || keep "$f"
   if dry; then say "  would write \"$f\" (exec \"$kit/scripts/launch\")"
   else
     { mkdir -p "$d" && printf '%s\n' "$want" > "$f" && chmod +x "$f"; } 2>/dev/null || deskfail
+    set_icon "$kit/scripts/icon.png" "$f"
     say "  wrote \"$f\""
   fi
 }
