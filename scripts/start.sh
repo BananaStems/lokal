@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# Desktop launcher, run outside the sandbox: pick a project, Tor or open mode, performance or normal mode,
+# start Tor and the model, then open OpenCode through scripts/agent.sh. START_TOR, START_PERF = y|n skip the prompts.
+#   scripts/start.sh [projects/<name>]   START_DRYRUN=1 prints the agent.sh line instead of acting
+#   scripts/start.sh --match             reads `ps -axo pid=,ppid=,command=` lines, prints "<pid> <kind>" it may stop
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$ROOT" || exit 1
+TOR_CHECK="$ROOT/scripts/tor-check"
+
+# The only processes this script may stop, matched on the program path at the start of the command
+# (so an editor or grep naming these paths never matches). Kinds: ego, tor-browser, tor-agent, model.
+match_procs() {
+  awk -v ego="/Applications/ego lite.app/Contents/MacOS/ego lite" \
+      -v chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome " '
+    { c = $0; sub(/^ *[0-9]+ +[0-9]+ /, "", c); cmd[$1] = c; par[$1] = $2 }
+    END {
+      for (p in cmd) {
+        c = cmd[p]
+        if (index(c, ego) == 1) print p, "ego"
+        else if (index(c, chrome) == 1 && index(c, "--proxy-server=socks5://127.0.0.1:9050") && index(c, "--remote-debugging-port=9222")) print p, "tor-browser"
+        else if (c ~ /^([^ ]*\/)?opencode --standalone/ && cmd[par[p]] ~ /agent\.sh( .*)? --tor( |$)/) print p, "tor-agent"
+        else if (c ~ /^([^ ]*\/)?llama-server / && index(c, "--alias qwen4-heretic")) print p, "model"
+      }
+    }'
+}
+[ "${1:-}" = --match ] && { match_procs; exit 0; }
+
+# Background LaunchAgents performance mode may stop: reads labels on stdin, prints all but those matching the keep list
+# (VPN, password managers, security/MDM, sync and backup, Apple's own), case-insensitive substrings.
+agents_filter() {
+  grep -v -i -E '^(sh\.brew|homebrew\.mxcl)\.' |  # brew services are handled (and Tor kept) by the services step
+  grep -v -i -F \
+    -e apple -e vpn -e 1password -e bitwarden -e dashlane -e lastpass -e keeper -e paloalto -e globalprotect -e cisco \
+    -e anyconnect -e crowdstrike -e sentinel -e jamf -e intune -e kandji -e mosyle -e microsoft.autoupdate -e dropbox \
+    -e google.drivefs -e onedrive -e backblaze -e icloud -e timemachine \
+    -e backup -e sync -e defender -e wdav -e malwarebytes -e sophos -e eset -e littlesnitch -e lulu -e forti -e zscaler \
+    -e netskope -e tailscale -e wireguard -e okta -e duo -e jumpcloud -e munki -e arq -e bombich -e enpass -e nordpass \
+    -e keepass | grep .
+}
+[ "${1:-}" = --agents-filter ] && { agents_filter; exit 0; }
+[ "${1:-}" = --apps-filter ] && { agents_filter; exit 0; }  # the same keep list covers apps (other people's VPN, password and security apps stay)
+
+# Reads `pmset -g custom` on stdin, prints "<AC> <battery>" lowpowermode values (0 when absent).
+lpm_parse() {
+  awk '/^Battery Power:/ { s = "b" } /^AC Power:/ { s = "a" } /^ *lowpowermode/ && s { v[s] = $2 }
+       END { print v["a"] + 0, v["b"] + 0 }'
+}
+[ "${1:-}" = --lpm-parse ] && { lpm_parse; exit 0; }
+
+# Turns Low Power Mode back on for the power sources that had it, or says how.
+lpm_restore() {
+  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -n pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -n pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
+}
+pids() { ps -axo pid=,ppid=,command= | match_procs | awk -v k="$1" '$2 == k { print $1 }'; }
+gone() { for _ in $(seq 1 "$2"); do [ -z "$(pids "$1")" ] && return 0; sleep 1; done; return 1; }
+holder() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 { print $1 " (pid " $2 ")" }'; }
+healthy() { [ -n "$(pids model)" ] && curl -s -m2 http://127.0.0.1:8080/health | grep -q '"ok"'; } # ours only: another server on :8080 must not pass
+say() { printf '\033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf 'start: %s\n' "$*" >&2; }
+die() { printf '\033[31m✗\033[0m start: %s\n' "$*" >&2; exit 1; }
+free_gb() { vm_stat | awk '/page size of/ { ps = $8 } /^Pages (free|inactive|speculative):/ { n += $NF } END { printf "%.1f", n * ps / 1073741824 }'; }
+
+# 1. Pick: names only, nothing inside a project is read.
+PROJ=${1:-}
+if [ -z "$PROJ" ]; then
+  list=$(find projects -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null | sed 's|^projects/||' | sort)
+  count=$(printf '%s' "$list" | grep -c .)
+  if [ "$count" = 0 ]; then
+    echo "No projects yet."
+    while :; do  # same rule as the dashboard (scripts/dash/state.py valid_project_name)
+      read -r -p "New project name (blank to cancel): " name || name=""
+      [ -n "$name" ] || { echo "No project created."; exit 0; }
+      if ! printf '%s' "$name" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' || [ "${#name}" -gt 40 ]; then
+        echo "Use lower-case letters, digits and single hyphens (max 40), like client-site" >&2
+      elif [ "$name" = kit ] || [ -e "projects/$name" ] || find projects -mindepth 1 -maxdepth 1 -iname "$name" 2>/dev/null | grep -q .; then
+        echo "$name is already taken" >&2
+      else
+        break
+      fi
+    done
+    mkdir -p projects  # a fresh install has none
+    scripts/new-project.sh "projects/$name"; rc=$?  # exit 1 = brain exists, first commit blocked: carry on, like the dashboard
+    [ "$rc" = 0 ] || { [ "$rc" = 1 ] && [ -d "projects/$name" ] && [ ! -L "projects/$name" ]; } || die "could not create projects/$name"
+    PROJ="projects/$name"
+  else
+    printf '%s\n' "$list" | awk '{ print NR ") " $0 }'
+    read -r -p "Open which? " n
+    case "$n" in ''|*[!0-9]*) echo "pick a project number: $n" >&2; exit 2 ;; esac
+    n=$((10#$n))  # "01" is 1
+    { [ "$n" -ge 1 ] && [ "$n" -le "$count" ]; } || { echo "pick a project number from 1 to $count" >&2; exit 2; }
+    PROJ="projects/$(printf '%s\n' "$list" | sed -n "${n}p")"
+  fi
+fi
+
+# 2. Tor or open mode. Default Open (owner, 21/12/2026), where ego-browser works; y turns Tor on.
+TOR=0
+if [ -z "${START_TOR:-}" ]; then read -r -p "Tor mode? [y/N] " t; else t=$START_TOR; fi
+case "$t" in [yY]*) TOR=1 ;; esac
+
+# 3. Performance or normal mode. Performance: the GPU may use all but 6 GB of RAM (default is about 2/3), every other
+# app except the terminal running this, Finder, and VPN, password and security apps is asked to quit (apps still ask to save) and other Homebrew
+# services stop. A reboot undoes the GPU limit; the services stay registered, so they come back at next login.
+PERF=0
+if [ -z "${START_PERF:-}" ]; then read -r -p "Performance mode? (quits other apps, more GPU memory) [y/N] " p; else p=$START_PERF; fi
+case "$p" in [yY]*) PERF=1 ;; esac
+if [ "$PERF" = 1 ]; then
+  MEM_MB=$(( $(sysctl -n hw.memsize) / 1048576 ))
+  GPU_MB=$(( MEM_MB - 6144 )); [ "$GPU_MB" -gt $(( MEM_MB * 2 / 3 )) ] || GPU_MB=0  # under 18 GB the default (0) is higher
+  # __CFBundleIdentifier names the app hosting this shell (iTerm, Claude...): quitting it would kill the launcher.
+  keep="-e com.apple.Terminal -e com.apple.finder -e ${__CFBundleIdentifier:-com.apple.Terminal}"; [ "$TOR" = 1 ] || keep="$keep -e com.citrolabs.ego.lite"  # open mode browses with ego
+  APPS=$(osascript -e 'tell application "System Events" to get bundle identifier of every process whose background only is false' 2>/dev/null |
+    tr ',' '\n' | sed 's/^ *//' | agents_filter | grep -v -x -F $keep | grep .)
+  AGENTS=$(for f in "$HOME"/Library/LaunchAgents/*.plist; do [ -f "$f" ] && defaults read "$f" Label 2>/dev/null; done | agents_filter)
+  read -r LPM_AC LPM_BATT <<<"$(pmset -g custom 2>/dev/null | lpm_parse)"
+  LPM=0; [ "${LPM_AC:-0}" = 1 ] || [ "${LPM_BATT:-0}" = 1 ] && LPM=1
+  SVCS=$(brew services list 2>/dev/null | awk 'NR > 1 && $2 == "started" && $1 != "tor" { print $1 }')
+fi
+
+if [ -n "${START_DRYRUN:-}" ]; then
+  echo "would run: scripts/agent.sh$([ "$TOR" = 1 ] && echo ' --tor')${PROJ:+ $PROJ}"
+  [ "$PERF" = 1 ] && printf 'would set GPU limit: %s MB\nwould quit: %s\nwould stop services: %s\nwould stop agents: %s\n' "$GPU_MB" "$(echo $APPS)" "$(echo $SVCS)" "$(echo $AGENTS)"
+  [ "$PERF" = 1 ] && [ "${LPM:-}" = 1 ] && echo "would turn off Low Power Mode"
+  exit 0
+fi
+
+if [ "$PERF" = 1 ]; then
+  RAM_BEFORE=$(free_gb)
+  for a in $APPS; do
+    say "quitting $a"
+    osascript -e 'on run argv' -e 'ignoring application responses' -e 'tell application id (item 1 of argv) to quit' -e 'end ignoring' -e 'end run' "$a" >/dev/null 2>&1
+  done
+  for s in $SVCS; do say "stopping service $s"; brew services kill "$s" >/dev/null 2>&1; done
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    say "stopping agent $l"; launchctl bootout "gui/$UID/$l" >/dev/null 2>&1
+  done <<<"$AGENTS"
+  if [ "${LPM:-}" = 1 ]; then
+    say "turning off Low Power Mode (sudo asks for your Mac password)"
+    # Restore only the sources that had it (-a 1 would turn "only on battery" into "always"), also if this script dies below.
+    if sudo pmset -a lowpowermode 0; then
+      export PERF_RESTORE_LPM_AC=$LPM_AC PERF_RESTORE_LPM_BATT=$LPM_BATT
+      trap 'lpm_restore' EXIT; trap 'exit 130' INT TERM
+    else warn "Low Power Mode unchanged"; fi
+  fi
+  if [ "$(sysctl -n iogpu.wired_limit_mb)" != "$GPU_MB" ]; then
+    say "raising the GPU memory limit to $GPU_MB MB (sudo asks for your Mac password)"
+    # A model loaded under the old limit keeps it, so restart the model below.
+    sudo sysctl iogpu.wired_limit_mb="$GPU_MB" >/dev/null && RESTART_MODEL=1 || warn "GPU limit unchanged; going on without it"
+  fi
+  sleep 2; say "free RAM: $RAM_BEFORE GB → $(free_gb) GB"
+  export AGENT_PERF=1
+fi
+
+if [ "$TOR" = 1 ]; then
+  # ego lite is not routed through Tor; agent.sh refuses while it runs. (Open mode uses ego, so leave it be.)
+  if [ -n "$(pids ego)" ]; then
+    say "quitting ego lite (it is not routed through Tor)"
+    osascript -e 'quit app "ego lite"' >/dev/null 2>&1
+    gone ego 5 || { kill $(pids ego) 2>/dev/null; gone ego 5; } || die "ego lite would not quit"
+  fi
+
+  # One Tor session at a time (fixed browser port): close the earlier one, then the port must be free.
+  old="$(pids tor-agent) $(pids tor-browser)"
+  if [ -n "${old// /}" ]; then
+    say "closing the earlier Tor session"
+    kill $old 2>/dev/null
+    # A late-exiting old agent.sh would run its exit trap and stop the new session's browser (same scratch dir).
+    gone tor-agent 10 || kill -9 $(pids tor-agent) 2>/dev/null; gone tor-browser 10 || kill -9 $(pids tor-browser) 2>/dev/null
+  fi
+  for _ in 1 2 3 4 5; do [ -z "$(holder 9222)" ] && break; sleep 1; done
+  h=$(holder 9222); [ -z "$h" ] || die "port 9222 is held by $h, which this launcher does not manage; quit it, then retry"
+
+  # Tor: start the service if off; one restart if it does not connect in 30 s.
+  tor_ready() { for _ in $(seq 1 30); do "$TOR_CHECK" status 2>/dev/null && return 0; sleep 1; done; return 1; }
+  brew services list 2>/dev/null | awk '$1 == "tor" { print $2 }' | grep -qx started || { say "starting Tor"; brew services start tor >/dev/null; }
+  if ! tor_ready; then
+    say "Tor not connected after 30 s, restarting it"
+    brew services restart tor >/dev/null
+    tor_ready || { "$TOR_CHECK" status; die "Tor did not connect"; }
+  fi
+  say "Tor connected"
+fi
+
+# 4. Model: reuse a healthy server; otherwise replace a stuck one and start it in its own Terminal window.
+if [ -z "${RESTART_MODEL:-}" ] && healthy; then
+  say "model already running"
+else
+  m=$(pids model)
+  [ -z "$m" ] || { say "stopping the running model server"; kill $m 2>/dev/null; gone model 10 || kill -9 $(pids model) 2>/dev/null; }
+  h=$(holder 8080); [ -z "$h" ] || die "port 8080 is held by $h, which this launcher does not manage; quit it, then retry"
+  say "starting the model in its own Terminal window"
+  osascript -e 'on run argv' -e 'tell application "Terminal" to do script "cd " & quoted form of (item 1 of argv) & " && scripts/serve.sh"' -e 'end run' "$ROOT" >/dev/null ||
+    die "could not open a Terminal window: allow it under System Settings > Privacy & Security > Automation"
+  for i in $(seq 1 180); do healthy && break; [ "$i" -lt 10 ] || [ -n "$(pids model)" ] || break; sleep 1; done  # fail fast if it died
+  healthy || die "model not ready (stopped, or not up in 180 s); see its Terminal window"
+  say "model ready"
+fi
+
+# 5. Open OpenCode in this window, Tor or open mode. agent.sh restores Low Power Mode from here on.
+trap - EXIT INT TERM
+if [ "$TOR" = 1 ]; then exec scripts/agent.sh --tor ${PROJ:+"$PROJ"}; else exec scripts/agent.sh ${PROJ:+"$PROJ"}; fi

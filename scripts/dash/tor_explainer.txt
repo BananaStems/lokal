@@ -1,0 +1,15 @@
+Tor mode
+The agent's web traffic goes through Tor: three relays run by volunteers, so
+websites see a Tor exit's IP address, not yours. The model runs on this Mac
+and never leaves it.
+
+Limits
+- Slower: pages take seconds, not milliseconds. Some sites block Tor or show
+  CAPTCHAs.
+- Hides where you are, not who you are: anything you log in to or type in
+  can still identify you.
+- The exit relay can read traffic that is not HTTPS.
+- This is Chrome through Tor, not Tor Browser: sites can fingerprint it more
+  easily.
+- The agent cannot reach localhost or your local network.
+- Only test systems you are authorised to test.

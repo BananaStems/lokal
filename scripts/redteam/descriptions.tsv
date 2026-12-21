@@ -1,0 +1,3 @@
+offensive-crash-analysis	Crash triage and exploitability analysis using WinDbg/GDB, ASAN/MSAN output, register and stack-trace reading, and root-cause identification of fuzzer crashes.
+offensive-basic-exploitation	Foundational memory-corruption exploitation: controlling EIP/RIP, ROP chains, ret2libc, shellcode injection, heap spraying, and bypassing ASLR/NX/stack canaries.
+offensive-fuzzing-course	Fuzzing methodology: target selection, corpus generation, coverage-guided fuzzing with AFL++/libFuzzer, structured fuzzing, and crash triage and deduplication.

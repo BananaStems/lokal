@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Prints the Terminal window title: "Lokal · Tor ✓ <exit ip> · <label>", or ✗ when no exit circuit is built.
+TOR_CHECK="${TOR_CHECK:-$(dirname "$0")/tor-check}"
+if ip=$("$TOR_CHECK" exit 2>/dev/null) && [ -n "$ip" ]; then echo "Lokal · Tor ✓ $ip · ${1:-kit}"; else echo "Lokal · Tor ✗ · ${1:-kit}"; fi

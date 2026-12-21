@@ -1,0 +1,92 @@
+(version 1)
+(allow default)
+; Params: ROOT (kit), HOME, PROJ (project folder, or /nonexistent-project in kit mode),
+; KITW (ROOT in kit mode, /nonexistent-kit in project mode),
+; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user temp folder, HOME; kit mode: /nonexistent-*). Later rules win.
+; Writes: only temp space, OpenCode's own data folders and (kit mode) the kit's brain, work and sessions.
+; An allow list: anything else in the kit (CLAUDE.md, .claude/, node_modules, opencode.json) may run later unsandboxed.
+(deny file-write*)
+(allow file-write*
+  (subpath (string-append (param "KITW") "/brain"))
+  (subpath (string-append (param "KITW") "/work"))
+  (subpath (string-append (param "KITW") "/.sessions"))
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders")
+  (subpath "/dev")
+  (subpath (string-append (param "HOME") "/.local/share/opencode"))
+  (subpath (string-append (param "HOME") "/.local/state/opencode"))
+  (subpath (string-append (param "HOME") "/.cache/opencode")))
+; git settings that run code later: .git itself, its hooks and config, and files that redirect the config.
+(deny file-write*
+  (subpath (string-append (param "ROOT") "/.git/hooks"))
+  (literal (string-append (param "ROOT") "/.git/config"))
+  (literal (string-append (param "ROOT") "/.git"))
+  (literal (string-append (param "ROOT") "/.git/commondir"))
+  (literal (string-append (param "ROOT") "/.git/config.worktree"))
+  (subpath (string-append (param "ROOT") "/.git/worktrees")))
+; The kit brain is its own repo: same denies as a project brain's .git.
+(deny file-write*
+  (literal (string-append (param "KITW") "/brain/.git"))
+  (literal (string-append (param "KITW") "/brain/.git/config"))
+  (literal (string-append (param "KITW") "/brain/.git/commondir"))
+  (literal (string-append (param "KITW") "/brain/.git/config.worktree"))
+  (subpath (string-append (param "KITW") "/brain/.git/worktrees"))
+  (subpath (string-append (param "KITW") "/brain/.git/hooks")))
+; Projects are walled off: none is visible, except (project mode) the one being worked on.
+(deny file-read* file-write* (subpath (string-append (param "ROOT") "/projects")))
+; Path lookups (git, realpath) stat projects/ itself; this shows no names inside it.
+(allow file-read-metadata (literal (string-append (param "ROOT") "/projects")))
+(allow file-read* (subpath (param "PROJ")))
+; In that project the user's files stay read-only; the agent writes its brain, output and sessions.
+(allow file-write*
+  (subpath (string-append (param "PROJ") "/brain"))
+  (subpath (string-append (param "PROJ") "/output"))
+  (subpath (string-append (param "PROJ") "/.sessions")))
+(deny file-write*
+  (literal (string-append (param "PROJ") "/brain/.git"))
+  (literal (string-append (param "PROJ") "/brain/.git/config"))
+  (literal (string-append (param "PROJ") "/brain/.git/commondir"))
+  (literal (string-append (param "PROJ") "/brain/.git/config.worktree"))
+  (subpath (string-append (param "PROJ") "/brain/.git/worktrees"))
+  (subpath (string-append (param "PROJ") "/brain/.git/hooks")))
+; Renaming brain/ itself moves .git out from under the denies above (Seatbelt checks only a rename's two paths).
+(deny file-write*
+  (literal (string-append (param "KITW") "/brain"))
+  (literal (string-append (param "PROJ") "/brain")))
+; Project mode: no shared temp or global OpenCode folders, so nothing passes between projects.
+; agent.sh points TMPDIR and the OpenCode data, state and cache folders into the project's .sessions/.
+(deny file-read* file-write*
+  (subpath (param "PTMP"))
+  (subpath (param "UTMP"))
+  (subpath (string-append (param "OCHOME") "/.local/share/opencode"))
+  (subpath (string-append (param "OCHOME") "/.local/state/opencode"))
+  (subpath (string-append (param "OCHOME") "/.cache/opencode")))
+; Hard links would let a write in output/ change an original file.
+(deny file-link)
+; Secrets stay unreadable: the agent can also reach the web.
+(deny file-read*
+  (subpath (string-append (param "HOME") "/.ssh"))
+  (subpath (string-append (param "HOME") "/.aws"))
+  (subpath (string-append (param "HOME") "/.gnupg"))
+  (subpath (string-append (param "HOME") "/.config/gh"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  ; Tor's control cookie: with it the agent could rewrite Tor's settings
+  (subpath (string-append (param "HOME") "/.tor"))
+  ; Claude Code's skills, CLAUDE.md and history: OpenCode would load the skills (no switch covers ~/.agents)
+  (subpath (string-append (param "HOME") "/.claude"))
+  (subpath (string-append (param "HOME") "/.agents"))
+  ; OpenCode's own global config and skills (and ~/.opencode): the agent loads only the kit's skills
+  (subpath (string-append (param "HOME") "/.config/opencode"))
+  (subpath (string-append (param "HOME") "/.opencode"))
+  (literal (string-append (param "HOME") "/.netrc")))
+; OpenCode's background service runs unsandboxed; its password would let the agent run commands through it.
+(deny file-read* file-write* (literal (string-append (param "HOME") "/.local/state/opencode/service.json")))
+; OpenCode run with a config dir under scripts/ writes the same password file there: keep those unreadable too.
+(deny file-read* file-write*
+  (literal (string-append (param "ROOT") "/scripts/kit/service.json"))
+  (literal (string-append (param "ROOT") "/scripts/kit-tor/service.json"))
+  (literal (string-append (param "ROOT") "/scripts/project/service.json"))
+  (literal (string-append (param "ROOT") "/scripts/project-tor/service.json")))
+; These start programs outside the sandbox (launchd, Finder/Terminal, Apple Events).
+(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
+(deny appleevent-send)

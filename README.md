@@ -1,0 +1,22 @@
+# Lokal
+
+Lokal is a local AI-agent setup for Apple Silicon Macs. The model runs on your machine, so your work stays on your machine.
+
+## Requirements
+
+- Apple Silicon Mac
+- 32 GB RAM
+- 40 GB free disk
+- macOS 13 or later
+
+## Install
+
+```
+curl -fsSL https://raw.githubusercontent.com/BananaStems/lokal/stable/install.sh | bash
+```
+
+The installer pauses once for your Mac password. To update later, quit Lokal before you run the install line again.
+
+## Tor mode
+
+Tor mode is for authorised testing only.

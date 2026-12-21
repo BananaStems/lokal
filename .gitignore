@@ -1,0 +1,14 @@
+models/
+.DS_Store
+.superpowers/
+projects/
+node_modules/
+.sessions/
+brain/
+work/
+local.env
+scripts/**/service.json
+__pycache__/
+brain/
+work/
+local.env

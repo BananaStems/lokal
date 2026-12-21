@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Runs Google Chrome for Tor mode under scripts/browser.sb, with all traffic via the local Tor SOCKS port.
+#   tor-browser start <scratch-dir> [--open]   launch headless Chrome, print its CDP endpoint
+#   tor-browser stop  <scratch-dir> [--open]   kill it
+# --open: open mode for people without ego lite: direct network (browser-open.sb), port 9223, profile chrome-open, images on.
+# shortcut: fixed CDP ports (9222 Tor, 9223 open) — one of each at a time; raise to per-session ports if more must run.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+cmd=${1:-}; SCRATCH=${2:-}; MODE=${3:-}
+[ -n "$SCRATCH" ] && { [ -z "$MODE" ] || [ "$MODE" = --open ]; } || { echo "usage: tor-browser start|stop <scratch-dir> [--open]" >&2; exit 2; }
+if [ "$MODE" = --open ]; then
+  PORT=9223; DIR=chrome-open; PROFILE="$ROOT/scripts/browser-open.sb"; NETFLAGS=(); PROFILE_ARGS=(-D BASE="$ROOT/scripts/browser.sb")
+else
+  PORT=9222; DIR=chrome; PROFILE="$ROOT/scripts/browser.sb"
+  NETFLAGS=(--proxy-server=socks5://127.0.0.1:9050 --blink-settings=imagesEnabled=false); PROFILE_ARGS=()
+fi
+
+case "$cmd" in
+  start)
+    [ -x "$CHROME" ] || { echo "Google Chrome not found at $CHROME" >&2; exit 1; }
+    # Refuse if anything already holds the CDP port: a stray or non-Tor Chrome must never be adopted as ours.
+    if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+      what="Tor browser"; [ "$MODE" = --open ] && what="browser"
+      echo "port $PORT is already in use; stop that process before starting the $what" >&2; exit 1
+    fi
+    # This runs outside the sandbox and SCRATCH is agent-writable: never follow a link the agent planted.
+    for f in "$(dirname "$SCRATCH")" "$SCRATCH"; do [ -L "$f" ] && { echo "refusing: $f is a symlink" >&2; exit 1; }; done
+    # Fresh profile each session, so cookies do not link one Tor exit to the next; rm drops planted links, never targets.
+    rm -rf "$SCRATCH/$DIR" "$SCRATCH/$DIR.log" "$SCRATCH/$DIR.pid"
+    mkdir -p "$SCRATCH/$DIR"
+    set -C  # noclobber: a log link the agent plants after the rm makes the redirect fail, never write through it
+    sandbox-exec -f "$PROFILE" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} -D SCRATCH="$SCRATCH" -D HOME="$HOME" \
+      "$CHROME" --headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain \
+      ${NETFLAGS[@]+"${NETFLAGS[@]}"} --remote-debugging-port="$PORT" \
+      --user-data-dir="$SCRATCH/$DIR" about:blank >"$SCRATCH/$DIR.log" 2>&1 &
+    pid=$!   # no pid file: the agent could link it to any file and stop must not trust it anyway
+    for _ in $(seq 1 30); do
+      kill -0 "$pid" 2>/dev/null || break   # our Chrome exited; don't adopt whatever else may answer
+      if curl -s -m2 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1; then
+        echo "http://127.0.0.1:$PORT"; exit 0
+      fi
+      sleep 0.5
+    done
+    echo "Chrome did not open its debug port; see $SCRATCH/$DIR.log" >&2
+    kill "$pid" 2>/dev/null; exit 1 ;;
+  stop)
+    # Match on our own launch flag, fixed-string (pgrep -f takes a regex; project names may hold ( or +).
+    # Trailing space: our launch line always has about:blank after the flag, so chrome never matches chrome-open.
+    ps -axo pid=,command= | grep -F -- "--user-data-dir=$SCRATCH/$DIR " | awk '{print $1}' | xargs kill 2>/dev/null
+    exit 0 ;;
+  *)
+    echo "usage: tor-browser start|stop <scratch-dir> [--open]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,9 @@
+(version 1)
+; Open mode (no Tor): the same confinement as browser.sb (no home, no project, no shell-outs),
+; but Chrome may reach the internet directly. Later rules win, so this allow overrides the base deny.
+; BASE must be the absolute path of scripts/browser.sb (tor-browser passes it).
+(import (param "BASE"))
+; Internet only: a bare allow would also re-open unix sockets (ssh-agent, docker) that browser.sb blocks.
+(allow network-outbound (remote ip "*:*"))
+; Name resolution goes through this one unix socket; every other unix socket stays denied.
+(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))

@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Runs OpenCode in a macOS sandbox (scripts/agent.sb). Plain `opencode` is unsandboxed: always start with this.
+#   scripts/agent.sh [opencode args]                  kit mode: works on this folder
+#   scripts/agent.sh projects/<name> [opencode args]  project mode: that project only, with its own brain and sessions
+#   scripts/agent.sh --tor [projects/<name>] [args]   Tor mode: all egress via Tor, web via the Tor browser, ego off
+#   scripts/agent.sh --tor-fresh                       request a new Tor exit (new circuit), then exit
+# E.g. scripts/agent.sh --tor projects/client-site run --auto "task"
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$ROOT" || exit 1
+TOR_CHECK="${TOR_CHECK:-$ROOT/scripts/tor-check}"
+TOR_BROWSER="${TOR_BROWSER:-$ROOT/scripts/tor-browser}"
+
+# Strip --tor / --tor-fresh from anywhere in the args; the rest are opencode's.
+TOR=0; FRESH=0; ARGS=()
+for a in "$@"; do
+  case "$a" in
+    --tor) TOR=1 ;;
+    --tor-fresh) FRESH=1 ;;
+    *) ARGS+=("$a") ;;
+  esac
+done
+set -- "${ARGS[@]}"
+
+if [ "$FRESH" = 1 ]; then exec "$TOR_CHECK" newnym; fi
+
+# One EXIT trap from here on, so every early exit below still restores Low Power Mode; each browser started later adds its stop.
+STOP_TOR=0; STOP_OPEN=0; TITLE_PID=""
+on_exit() {
+  [ -z "$TITLE_PID" ] || { kill "$TITLE_PID"; wait "$TITLE_PID"; } 2>/dev/null
+  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -n pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -n pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
+  [ "$STOP_TOR" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" >/dev/null 2>&1
+  [ "$STOP_OPEN" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" --open >/dev/null 2>&1
+  return 0
+}
+trap on_exit EXIT
+
+# An ego browser service runs outside this sandbox, so it is not routed through Tor; refuse Tor mode while one is up.
+ego_running() {
+  if [ -n "${EGO_RUNNING:-}" ]; then [ "$EGO_RUNNING" = 1 ]; return; fi
+  pgrep -f '^/Applications/ego lite.app/Contents/MacOS/ego lite' >/dev/null 2>&1  # program path only, as start.sh matches
+}
+
+# local.env CTX (the model's context size) goes into OPENCODE_CONFIG_CONTENT as a providers override; digits only.
+LOCAL_ENV="${LOCAL_ENV:-$ROOT/local.env}"; PROV=""
+if [ -f "$LOCAL_ENV" ]; then
+  CTX=$(grep -E '^CTX=' "$LOCAL_ENV" | tail -1); CTX=${CTX#CTX=}  # parsed, never sourced
+  case "$CTX" in
+    "") ;;
+    0*|*[!0-9]*) echo "ignoring CTX in $LOCAL_ENV: it must be a number without leading zeros" >&2 ;;
+    *) PROV="\"providers\":{\"llamacpp\":{\"models\":{\"qwen4-heretic\":{\"limit\":{\"context\":$CTX}}}}}" ;;
+  esac
+fi
+
+if [[ "${1:-}" == projects/* || ( -d "${1:-}" && "$(cd "$1" && pwd -P)/" == "$ROOT/projects/"?* ) ]]; then
+  "$ROOT/scripts/new-project.sh" "$1" || exit $?
+  PROJ=$(cd "$1" && pwd -P); shift
+  cd "$PROJ" || exit 1
+  # Kit config and project rules; the project's own AGENTS.md/CLAUDE.md and ~/.claude/CLAUDE.md stay out; sessions stay in the project.
+  export OPENCODE_CONFIG="$ROOT/opencode.jsonc" OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+    XDG_DATA_HOME="$PROJ/.sessions/data" XDG_STATE_HOME="$PROJ/.sessions/state" \
+    XDG_CACHE_HOME="$PROJ/.sessions/cache" TMPDIR="$PROJ/.sessions/tmp" TMPPREFIX="$PROJ/.sessions/tmp/zsh"  # zsh here-documents ignore TMPDIR
+  mkdir -p "$TMPDIR"
+  [ -z "$PROV" ] || export OPENCODE_CONFIG_CONTENT="{$PROV}"
+  CFGDIR="$ROOT/scripts/project"; CFGDIR_TOR="$ROOT/scripts/project-tor"; SCRATCH="$PROJ/.sessions/tmp"
+  KITW=/nonexistent-kit PTMP=/private/tmp UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P) OCHOME=$HOME
+else
+  CFGDIR="$ROOT/scripts/kit"; CFGDIR_TOR="$ROOT/scripts/kit-tor"; SCRATCH="$ROOT/.sessions/tmp"
+  # Kit config by variable; folder discovery is off, so no .opencode/.agents/.claude folder above the kit is read.
+  # With discovery off, OpenCode no longer walks up to the root AGENTS.md, so name it. One JSON object: later keys go in here.
+  case "$ROOT" in *[\"\\]*) echo "refusing to start: the kit path contains a quote or backslash: $ROOT" >&2; exit 1 ;; esac
+  CONTENT="{\"instructions\":[\"$ROOT/AGENTS.md\"]${PROV:+,$PROV}}"
+  export OPENCODE_CONFIG="$ROOT/opencode.jsonc" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_CONFIG_CONTENT="$CONTENT"
+  PROJ=/nonexistent-project KITW=$ROOT PTMP=/nonexistent-ptmp UTMP=/nonexistent-utmp OCHOME=/nonexistent-ochome
+fi
+
+PROFILE="$ROOT/scripts/agent.sb"; PROFILE_ARGS=()
+export NODE_PATH="$ROOT/node_modules"   # puppeteer-core for the headless browser, in both modes
+if [ "$TOR" = 1 ]; then
+  NET=tor
+  "$TOR_CHECK" status || exit 1                      # refuse if Tor is not bootstrapped (message from tor-check)
+  if ego_running; then echo "refusing Tor mode: ego lite is running and is not routed through Tor. Quit ego lite, then retry." >&2; exit 1; fi
+  export HTTPS_PROXY="socks5h://127.0.0.1:9050" HTTP_PROXY="socks5h://127.0.0.1:9050" ALL_PROXY="socks5h://127.0.0.1:9050" \
+    NO_PROXY="127.0.0.1,localhost"
+  export OPENCODE_CONFIG_DIR="$CFGDIR_TOR"
+  PROFILE="$ROOT/scripts/agent-tor.sb"; PROFILE_ARGS=(-D BASE="$ROOT/scripts/agent.sb")
+else
+  NET=open
+  # Without ego lite, open mode gets its own headless Chrome (EGO_BROWSER=1/0 overrides the probe, for tests).
+  if [ -z "${EGO_BROWSER:-}" ]; then command -v ego-browser >/dev/null 2>&1 && EGO_BROWSER=1 || EGO_BROWSER=0; fi
+  export OPENCODE_CONFIG_DIR="$CFGDIR"               # its AGENTS.md stops the ~/.claude/CLAUDE.md fallback
+fi
+
+if [ -n "${AGENT_DRYRUN:-}" ]; then
+  echo "NET=$NET"
+  if [ "$TOR" = 1 ]; then echo BROWSER=tor; elif [ "$EGO_BROWSER" = 0 ]; then echo BROWSER=open; else echo BROWSER=none; fi
+  echo "OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR"
+  echo "NODE_PATH=$NODE_PATH"
+  echo "would run: env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop"
+  echo "OPENCODE_DISABLE_PROJECT_CONFIG=${OPENCODE_DISABLE_PROJECT_CONFIG:-}"; echo "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
+  [ "$TOR" = 1 ] && { echo "ALL_PROXY=$ALL_PROXY"; echo "NO_PROXY=$NO_PROXY"; }
+  exit 0
+fi
+
+# Its tools run unsandboxed; nothing in here should be able to reach it. Without the project's XDG_* it finds the real
+# service, and never reads a service.json the agent could have written.
+env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop >/dev/null 2>&1
+
+if [ "$TOR" = 1 ]; then
+  mkdir -p "$SCRATCH"
+  "$TOR_BROWSER" start "$SCRATCH" >/dev/null || exit 1
+  STOP_TOR=1   # only after a successful start: a failed one may mean another session holds the port
+  LABEL=kit; [ "$PROJ" = /nonexistent-project ] || LABEL=$(basename "$PROJ")
+  # shortcut: the title is set every 30 s; if OpenCode overwrites it in between, use its status slot instead.
+  [ -w /dev/tty ] && { while :; do kill -0 $$ 2>/dev/null || break; printf '\033]0;%s\007' "$("$ROOT/scripts/tor-title" "$LABEL")" >/dev/tty 2>/dev/null; sleep 30; done & TITLE_PID=$!; }
+elif [ "$EGO_BROWSER" = 0 ]; then
+  mkdir -p "$SCRATCH"
+  if "$TOR_BROWSER" start "$SCRATCH" --open >/dev/null; then STOP_OPEN=1
+  else echo "Browser not started (port 9223 busy?); this session has no web browser." >&2; fi
+fi
+[ "${AGENT_PERF:-}" = 1 ] && { caffeinate -i -w $$ >/dev/null 2>&1 & }
+sandbox-exec -f "$PROFILE" "${PROFILE_ARGS[@]}" -D ROOT="$ROOT" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" \
+  -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" opencode --standalone "$@"
