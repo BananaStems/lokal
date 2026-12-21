@@ -87,14 +87,13 @@ if [ "$TOR" = 1 ]; then
   PROFILE="$ROOT/scripts/agent-tor.sb"; PROFILE_ARGS=(-D BASE="$ROOT/scripts/agent.sb")
 else
   NET=open
-  # Without ego lite, open mode gets its own headless Chrome (EGO_BROWSER=1/0 overrides the probe, for tests).
-  if [ -z "${EGO_BROWSER:-}" ]; then command -v ego-browser >/dev/null 2>&1 && EGO_BROWSER=1 || EGO_BROWSER=0; fi
+  # Open mode browses with its own confined headless Chrome; agent.sb walls ego lite off (it runs scripts unsandboxed).
   export OPENCODE_CONFIG_DIR="$CFGDIR"               # its AGENTS.md stops the ~/.claude/CLAUDE.md fallback
 fi
 
 if [ -n "${AGENT_DRYRUN:-}" ]; then
   echo "NET=$NET"
-  if [ "$TOR" = 1 ]; then echo BROWSER=tor; elif [ "$EGO_BROWSER" = 0 ]; then echo BROWSER=open; else echo BROWSER=none; fi
+  if [ "$TOR" = 1 ]; then echo BROWSER=tor; else echo BROWSER=open; fi
   echo "OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR"
   echo "NODE_PATH=$NODE_PATH"
   echo "would run: env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop"
@@ -114,11 +113,11 @@ if [ "$TOR" = 1 ]; then
   LABEL=kit; [ "$PROJ" = /nonexistent-project ] || LABEL=$(basename "$PROJ")
   # shortcut: the title is set every 30 s; if OpenCode overwrites it in between, use its status slot instead.
   [ -w /dev/tty ] && { while :; do kill -0 $$ 2>/dev/null || break; printf '\033]0;%s\007' "$("$ROOT/scripts/tor-title" "$LABEL")" >/dev/tty 2>/dev/null; sleep 30; done & TITLE_PID=$!; }
-elif [ "$EGO_BROWSER" = 0 ]; then
+else
   mkdir -p "$SCRATCH"
   if "$TOR_BROWSER" start "$SCRATCH" --open >/dev/null; then STOP_OPEN=1
   else echo "Browser not started (port 9223 busy?); this session has no web browser." >&2; fi
 fi
 [ "${AGENT_PERF:-}" = 1 ] && { caffeinate -i -w $$ >/dev/null 2>&1 & }
-sandbox-exec -f "$PROFILE" "${PROFILE_ARGS[@]}" -D ROOT="$ROOT" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" \
+sandbox-exec -f "$PROFILE" "${PROFILE_ARGS[@]}" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" \
   -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" opencode --standalone "$@"

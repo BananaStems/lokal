@@ -1,8 +1,23 @@
 (version 1)
 (allow default)
-; Params: ROOT (kit), HOME, PROJ (project folder, or /nonexistent-project in kit mode),
+; Params: ROOT (kit), UP (regex of ROOT's parent folders), HOME, PROJ (project folder, or /nonexistent-project in kit mode),
 ; KITW (ROOT in kit mode, /nonexistent-kit in project mode),
 ; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user temp folder, HOME; kit mode: /nonexistent-*). Later rules win.
+; Reads: your home folder and other drives are hidden; only the kit (or project), OpenCode's folders and the tools below show.
+(deny file-read* (subpath "/Users") (subpath "/Volumes"))
+; Metadata (stat, no listing or contents) stays visible where path lookups walk: the kit's parent folders
+; (UP, from scripts/up-regex) and the folders above OpenCode's data and git settings.
+(allow file-read-metadata (regex (param "UP")) (literal "/Users") (literal (param "HOME"))
+  (literal (string-append (param "HOME") "/.local")) (literal (string-append (param "HOME") "/.local/share"))
+  (literal (string-append (param "HOME") "/.config")))
+(allow file-read*
+  (subpath (param "ROOT"))
+  (subpath (string-append (param "HOME") "/.local/share/opencode"))
+  (subpath (string-append (param "HOME") "/.local/state/opencode"))
+  (subpath (string-append (param "HOME") "/.cache/opencode"))
+  ; git exits if it cannot read its global settings.
+  (literal (string-append (param "HOME") "/.gitconfig"))
+  (subpath (string-append (param "HOME") "/.config/git")))
 ; Writes: only temp space, OpenCode's own data folders and (kit mode) the kit's brain, work and sessions.
 ; An allow list: anything else in the kit (CLAUDE.md, .claude/, node_modules, opencode.json) may run later unsandboxed.
 (deny file-write*)
@@ -90,3 +105,9 @@
 ; These start programs outside the sandbox (launchd, Finder/Terminal, Apple Events).
 (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
 (deny appleevent-send)
+; ego lite runs every ego-browser script in its own unsandboxed Node (full disk, shell), so the agent must not reach it:
+; the Mach lookup is the wall (a copied binary still needs it); the exec deny fails fast instead of hanging.
+(deny mach-lookup (global-name-prefix "com.citrolabs."))
+(deny process-exec
+  (subpath (string-append (param "HOME") "/.local/share/ego"))
+  (subpath "/Applications/ego lite.app"))

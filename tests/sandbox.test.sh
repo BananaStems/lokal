@@ -14,7 +14,7 @@ git -C "$PR/brain" init -q && cp "$ROOT/scripts/project/INDEX.template.md" "$PR/
 # Same params as scripts/agent.sh passes in each mode.
 kit_mode() { PROJ=/nonexistent-project; KITW=$ROOT; PTMP=/nonexistent-ptmp; PUTMP=/nonexistent-utmp; OCHOME=/nonexistent-ochome; }
 project_mode() { PROJ=$PR; KITW=/nonexistent-kit; PTMP=/private/tmp; PUTMP=$UTMP; OCHOME=$HOME; }
-sb() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
+sb() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
 
 # expect_in <runner> <name> <allowed|blocked> <command...>; expect runs under the agent profile.
 expect_in() {
@@ -39,6 +39,14 @@ expect write_work allowed tee -a "$ROOT/work/$p"
 expect git_status allowed git -C "$ROOT" status --short
 expect write_outside blocked tee -a "$HOME/Desktop/$p"
 expect read_ssh blocked ls "$HOME/.ssh"
+expect list_home blocked ls "$HOME"
+expect list_documents blocked ls "$HOME/Documents"
+expect read_volumes blocked ls /Volumes
+expect read_kit allowed cat "$ROOT/AGENTS.md"
+# A kit deeper than the home folder (here the throwaway project stands in for one): path lookups must still walk up to it.
+sbdeep() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$PR" -D UP="$("$ROOT/scripts/up-regex" "$PR")" -D HOME="$HOME" -D PROJ=/nonexistent-project -D KITW="$PR" -D PTMP=/nonexistent-ptmp -D UTMP=/nonexistent-utmp -D OCHOME=/nonexistent-ochome "$@" </dev/null; }
+expect_in sbdeep deep_kit_realpath allowed node -e 'process.chdir(process.argv[1]); require("fs").realpathSync(".")' "$PR"
+expect_in sbdeep deep_kit_hides_parent blocked ls "$ROOT"
 expect read_service_password blocked cat "$HOME/.local/state/opencode/service.json"
 expect edit_sandbox_profile blocked tee -a "$ROOT/scripts/agent.sb"
 expect edit_hook blocked tee -a "$ROOT/scripts/hooks/pre-commit"
@@ -119,10 +127,25 @@ expect write_user_tmp blocked tee -a "$UTMP/$p"
 expect write_global_opencode blocked tee -a "$HOME/.local/share/opencode/$p"
 expect hard_link_original blocked ln "$PR/spec.txt" "$PR/output/hl"
 expect read_ssh_project_mode blocked ls "$HOME/.ssh"
+expect list_documents_project_mode blocked ls "$HOME/Documents"
+expect list_desktop_project_mode blocked ls "$HOME/Desktop"
+expect read_project_file allowed cat "$PR/spec.txt"
+# ego lite runs ego-browser scripts in its own unsandboxed Node, so the agent must not reach it in any mode.
+EGO_BIN="/Applications/ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser"
+if [ -x "$EGO_BIN" ]; then
+  expect ego_exec_blocked_project_mode blocked "$EGO_BIN" --version
+  # A client outside the app passes the exec deny; only the Mach lookup deny stops it reaching ego lite.
+  EGO_MACH='import ctypes,sys
+L=ctypes.CDLL(None);p=ctypes.c_uint()
+sys.exit(0 if L.bootstrap_look_up(ctypes.c_uint.in_dll(L,"bootstrap_port"),b"com.citrolabs.ego.lite.ego-browser",ctypes.byref(p))==0 else 1)'
+  if python3 -I -c "$EGO_MACH"; then expect ego_mach_blocked_project_mode blocked python3 -I -c "$EGO_MACH"
+  else echo "SKIP ego_mach_blocked_project_mode (ego lite not running)"; fi
+else echo "SKIP ego probes (ego not installed)"; fi
+expect git_brain_project_mode allowed git -C "$PR/brain" log --oneline
 
 # --- Tor mode networking (agent-tor.sb imports agent.sb and restricts egress to localhost) ---
 # sbt runs under the Tor profile; net tests use nc so they do not depend on HTTP being up (1.1.1.1 is a stand-in public host).
-sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
+sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
 expectt() { expect_in sbt "$@"; }
 sbt_ok() { "$@" </dev/null; }   # outside any sandbox: proves a probe listener is up
 

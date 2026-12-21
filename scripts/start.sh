@@ -95,7 +95,7 @@ if [ -z "$PROJ" ]; then
   fi
 fi
 
-# 2. Tor or open mode. Default Open (owner, 21/12/2026), where ego-browser works; y turns Tor on.
+# 2. Tor or open mode. Default Open (owner, 21/12/2026); y turns Tor on.
 TOR=0
 if [ -z "${START_TOR:-}" ]; then read -r -p "Tor mode? [y/N] " t; else t=$START_TOR; fi
 case "$t" in [yY]*) TOR=1 ;; esac
@@ -110,7 +110,7 @@ if [ "$PERF" = 1 ]; then
   MEM_MB=$(( $(sysctl -n hw.memsize) / 1048576 ))
   GPU_MB=$(( MEM_MB - 6144 )); [ "$GPU_MB" -gt $(( MEM_MB * 2 / 3 )) ] || GPU_MB=0  # under 18 GB the default (0) is higher
   # __CFBundleIdentifier names the app hosting this shell (iTerm, Claude...): quitting it would kill the launcher.
-  keep="-e com.apple.Terminal -e com.apple.finder -e ${__CFBundleIdentifier:-com.apple.Terminal}"; [ "$TOR" = 1 ] || keep="$keep -e com.citrolabs.ego.lite"  # open mode browses with ego
+  keep="-e com.apple.Terminal -e com.apple.finder -e ${__CFBundleIdentifier:-com.apple.Terminal}"
   APPS=$(osascript -e 'tell application "System Events" to get bundle identifier of every process whose background only is false' 2>/dev/null |
     tr ',' '\n' | sed 's/^ *//' | agents_filter | grep -v -x -F $keep | grep .)
   AGENTS=$(for f in "$HOME"/Library/LaunchAgents/*.plist; do [ -f "$f" ] && defaults read "$f" Label 2>/dev/null; done | agents_filter)
@@ -155,7 +155,7 @@ if [ "$PERF" = 1 ]; then
 fi
 
 if [ "$TOR" = 1 ]; then
-  # ego lite is not routed through Tor; agent.sh refuses while it runs. (Open mode uses ego, so leave it be.)
+  # ego lite is not routed through Tor; agent.sh refuses while it runs.
   if [ -n "$(pids ego)" ]; then
     say "quitting ego lite (it is not routed through Tor)"
     osascript -e 'quit app "ego lite"' >/dev/null 2>&1

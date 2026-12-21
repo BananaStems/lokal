@@ -3,7 +3,7 @@
 # Runs as `curl -fsSL <raw url>/install.sh | bash`: bash reads this file from stdin, so prompts read /dev/tty,
 # and the only top-level command is the final `main "$@"` (a cut-off download defines functions and runs nothing).
 # Test knobs: INSTALL_DRYRUN=1, INSTALL_DIR, INSTALL_DESKTOP, INSTALL_TORRC, INSTALL_APPS, INSTALL_ARCH,
-# INSTALL_MACOS, INSTALL_MEM_GB, INSTALL_FREE_GB, INSTALL_ANSWERS="ego=n redteam=n update=y".
+# INSTALL_MACOS, INSTALL_MEM_GB, INSTALL_FREE_GB, INSTALL_ANSWERS="redteam=n update=y".
 set -euo pipefail
 REPO=BananaStems/lokal
 RAW=https://raw.githubusercontent.com/BananaStems/lokal/stable
@@ -121,7 +121,6 @@ version_table() {
   printf '  %-12s %-18s %-10s %-10s %s\n' Python "${row:--}" - - "shown only, never installed"
   row=$(defaults read "$APPS/Google Chrome.app/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)
   printf '  %-12s %-18s %-10s %-10s %s\n' Chrome "${row:--}" - - "updates itself"
-  if [ "${EGO:-n}" = y ]; then printf '  %-12s %-18s %-10s %-10s %s\n' "ego lite" "$(command -v ego-browser >/dev/null 2>&1 && echo yes || echo -)" - - "updates itself"; fi
 }
 
 # torrc_missing <torrc>: the control-port lines from the kit that the file lacks.
@@ -177,13 +176,6 @@ write_command() {
 }
 
 # --- Task 12: optional extras, model self-test, finish ---
-# ego_install: ego lite from its Homebrew cask. The installer never accepts terms or signs in: the person finishes first run.
-ego_install() {
-  if [ -d "$APPS/ego lite.app" ]; then already "ego lite"; return 0; fi
-  run "${BREW:-$PREFIX/bin/brew}" install --cask ego-lite
-  run open -a "ego lite"
-  say "  ego lite may ask you to accept terms or sign in on its first run. Finish that in its window yourself; the installer does not."
-}
 
 # cleanup: stop the self-test server we started (by pid) and remove our temp files, on every exit path.
 ST_PID=""; ST_LOG=""; RT_TMP=""; RT_FAILED=""; SELFTEST_FAILED=0; SELFTEST_SKIPPED=""
@@ -287,7 +279,7 @@ main() {
   INSTALL_DIR=${INSTALL_DIR:-$HOME/Lokal}
   case $INSTALL_DIR in "~"*) INSTALL_DIR=$HOME${INSTALL_DIR#"~"};; /*) ;; *) INSTALL_DIR=$PWD/$INSTALL_DIR;; esac
   INSTALL_DIR=${INSTALL_DIR%/}
-  local DESKTOP=${INSTALL_DESKTOP:-$HOME/Desktop} APPS=${INSTALL_APPS:-/Applications} EGO=n REDTEAM=n UPD=n
+  local DESKTOP=${INSTALL_DESKTOP:-$HOME/Desktop} APPS=${INSTALL_APPS:-/Applications} REDTEAM=n UPD=n
   local BREW PREFIX HF TORRC M q m src
   if dry; then say "Lokal installer (dry run: nothing will change)"; else say "Lokal installer"; fi
   if ! dry && [ "${REPO#@}" != "$REPO" ]; then die "This copy of install.sh was not exported from a release. Use the one-line installer."; fi
@@ -297,10 +289,8 @@ main() {
   check_dir || exit 1
 
   step 2 "Questions"
-  if [ -d "$APPS/ego lite.app" ]; then say "  ego lite is already installed, so Lokal will use it"
-  elif ask ego "Install ego lite, a browser for the agent?" n; then EGO=y; fi
   if ask redteam "Install the red-team skills? (offensive security, authorised testing only)" n; then REDTEAM=y; fi
-  # Task 12 (step 10) installs these two extras from $EGO and $REDTEAM.
+  # Task 12 (step 10) installs this extra from $REDTEAM.
 
   step 3 "Homebrew"
   BREW=${INSTALL_BREW:-$(command -v brew 2>/dev/null || true)}
@@ -392,8 +382,7 @@ main() {
   if [ -d "$INSTALL_DIR/models" ] && tmutil isexcluded "$INSTALL_DIR/models" 2>/dev/null | grep -q "\[Excluded\]"; then already "models/ excluded"
   else run tmutil addexclusion "$INSTALL_DIR/models"; fi
 
-  if [ "$EGO" = y ] || [ "$REDTEAM" = y ]; then step 10 "Extras"; fi
-  if [ "$EGO" = y ]; then ego_install; fi
+  if [ "$REDTEAM" = y ]; then step 10 "Extras"; fi
   if [ "$REDTEAM" = y ]; then redteam_install; fi
 
   step 11 "Desktop launcher"

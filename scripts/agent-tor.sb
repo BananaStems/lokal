@@ -9,7 +9,7 @@
 ; a socket) is still reachable, so a tool that resolves a hostname before connecting leaks that name to
 ; the system DNS even though the connection itself is then blocked. The designated tools resolve at Tor
 ; (opencode uses socks5h, Chrome socks5), so normal use leaks nothing. A localhost service that itself
-; bridges to the internet (ego, a local proxy) would still bypass Tor; ego is refused below and at
+; bridges to the internet (ego, a local proxy) would still bypass Tor; ego is refused in agent.sb and at
 ; startup, but other local bridges are out of scope for an IP-layer sandbox.
 ; BASE must be the absolute path of scripts/agent.sb (agent.sh passes it).
 (import (param "BASE"))
@@ -18,8 +18,3 @@
 ; The open-mode browser (scripts/tor-browser --open, CDP on 9223) browses with the real IP: a Tor-mode
 ; agent must not reach it, or it could drive that Chrome and leak the real IP.
 (deny network-outbound (remote ip "*:9223"))
-; ego lite is not routed through Tor; a compromised agent must not drive or launch it, even if the user
-; opens it after the session starts. (Defeatable by copying the binary; defence in depth, not a wall.)
-(deny process-exec
-  (subpath (string-append (param "HOME") "/.local/share/ego"))
-  (subpath "/Applications/ego lite.app"))
