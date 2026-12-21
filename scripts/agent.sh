@@ -53,30 +53,33 @@ if [ -f "$LOCAL_ENV" ]; then
   esac
 fi
 
+SEG=""; [ "$TOR" = 1 ] && SEG=/tor   # Tor sessions live under .sessions/tor so turning Tor off never resumes one (and vice versa)
 if [[ "${1:-}" == projects/* || ( -d "${1:-}" && "$(cd "$1" && pwd -P)/" == "$ROOT/projects/"?* ) ]]; then
   "$ROOT/scripts/new-project.sh" "$1" || exit $?
   PROJ=$(cd "$1" && pwd -P); shift
   cd "$PROJ" || exit 1
   # Kit config and project rules; the project's own AGENTS.md/CLAUDE.md and ~/.claude/CLAUDE.md stay out; sessions stay in the project.
   export OPENCODE_CONFIG="$ROOT/opencode.jsonc" OPENCODE_DISABLE_PROJECT_CONFIG=1 \
-    XDG_DATA_HOME="$PROJ/.sessions/data" XDG_STATE_HOME="$PROJ/.sessions/state" \
-    XDG_CACHE_HOME="$PROJ/.sessions/cache" TMPDIR="$PROJ/.sessions/tmp" TMPPREFIX="$PROJ/.sessions/tmp/zsh"  # zsh here-documents ignore TMPDIR
+    XDG_DATA_HOME="$PROJ/.sessions$SEG/data" XDG_STATE_HOME="$PROJ/.sessions$SEG/state" \
+    XDG_CACHE_HOME="$PROJ/.sessions$SEG/cache" TMPDIR="$PROJ/.sessions$SEG/tmp" TMPPREFIX="$PROJ/.sessions$SEG/tmp/zsh"  # zsh here-documents ignore TMPDIR
   mkdir -p "$TMPDIR"
   [ -z "$PROV" ] || export OPENCODE_CONFIG_CONTENT="{$PROV}"
-  CFGDIR="$ROOT/scripts/project"; CFGDIR_TOR="$ROOT/scripts/project-tor"; SCRATCH="$PROJ/.sessions/tmp"
+  CFGDIR="$ROOT/scripts/project"; CFGDIR_TOR="$ROOT/scripts/project-tor"; SCRATCH="$PROJ/.sessions$SEG/tmp"
   KITW=/nonexistent-kit PTMP=/private/tmp UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P) OCHOME=$HOME
 else
-  CFGDIR="$ROOT/scripts/kit"; CFGDIR_TOR="$ROOT/scripts/kit-tor"; SCRATCH="$ROOT/.sessions/tmp"
+  CFGDIR="$ROOT/scripts/kit"; CFGDIR_TOR="$ROOT/scripts/kit-tor"; SCRATCH="$ROOT/.sessions$SEG/tmp"
   # Kit config by variable; folder discovery is off, so no .opencode/.agents/.claude folder above the kit is read.
   # With discovery off, OpenCode no longer walks up to the root AGENTS.md, so name it. One JSON object: later keys go in here.
   case "$ROOT" in *[\"\\]*) echo "refusing to start: the kit path contains a quote or backslash: $ROOT" >&2; exit 1 ;; esac
   CONTENT="{\"instructions\":[\"$ROOT/AGENTS.md\"]${PROV:+,$PROV}}"
-  export OPENCODE_CONFIG="$ROOT/opencode.jsonc" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_CONFIG_CONTENT="$CONTENT"
+  export OPENCODE_CONFIG="$ROOT/opencode.jsonc" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_CONFIG_CONTENT="$CONTENT" \
+    XDG_DATA_HOME="$ROOT/.sessions$SEG/data" XDG_STATE_HOME="$ROOT/.sessions$SEG/state" XDG_CACHE_HOME="$ROOT/.sessions$SEG/cache"
   PROJ=/nonexistent-project KITW=$ROOT PTMP=/nonexistent-ptmp UTMP=/nonexistent-utmp OCHOME=/nonexistent-ochome
 fi
 
 PROFILE="$ROOT/scripts/agent.sb"; PROFILE_ARGS=()
 export NODE_PATH="$ROOT/node_modules"   # puppeteer-core for the headless browser, in both modes
+export PIP_CACHE_DIR="${SCRATCH%/tmp}/cache/pip"   # pip ignores XDG on macOS; ~/Library/Caches is outside the sandbox
 if [ "$TOR" = 1 ]; then
   NET=tor
   "$TOR_CHECK" status || exit 1                      # refuse if Tor is not bootstrapped (message from tor-check)
@@ -95,7 +98,9 @@ if [ -n "${AGENT_DRYRUN:-}" ]; then
   echo "NET=$NET"
   if [ "$TOR" = 1 ]; then echo BROWSER=tor; else echo BROWSER=open; fi
   echo "OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR"
+  echo "XDG_DATA_HOME=${XDG_DATA_HOME:-}"
   echo "NODE_PATH=$NODE_PATH"
+  echo "PIP_CACHE_DIR=$PIP_CACHE_DIR"
   echo "would run: env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop"
   echo "OPENCODE_DISABLE_PROJECT_CONFIG=${OPENCODE_DISABLE_PROJECT_CONFIG:-}"; echo "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
   [ "$TOR" = 1 ] && { echo "ALL_PROXY=$ALL_PROXY"; echo "NO_PROXY=$NO_PROXY"; }

@@ -201,4 +201,15 @@ expectbh browser_read_opencode_history blocked cat "$FAKEH/.local/share/opencode
 expectbh browser_read_tor_cookie blocked cat "$FAKEH/.tor/control_auth_cookie"
 rm -rf "$FAKEH"
 
+# --- agent.sh: Tor and open sessions must not share a store (turning Tor off must not resume a Tor session) ---
+dh() { AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>/dev/null | sed -n 's/^XDG_DATA_HOME=//p'; }
+stores_ok() { # name base openargs...
+  n=$1; base=$2; shift 2
+  o=$(dh "$@"); t=$(dh --tor "$@")
+  if [ -n "$o" ] && [ "$o" = "$base/data" ] && [ "$t" = "$base/tor/data" ]; then echo "PASS ${n}_stores_separate"
+  else echo "FAIL ${n}_stores_separate: open=$o tor=$t"; fails=$((fails + 1)); fi
+}
+stores_ok project "$PR/.sessions" "$PR"
+stores_ok kit "$ROOT/.sessions"
+
 [ "$fails" -eq 0 ]
