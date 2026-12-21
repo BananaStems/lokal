@@ -297,7 +297,8 @@ main() {
   check_dir || exit 1
 
   step 2 "Questions"
-  if ask ego "Install ego lite, a browser for the agent?" n; then EGO=y; fi
+  if [ -d "$APPS/ego lite.app" ]; then say "  ego lite is already installed, so Lokal will use it"
+  elif ask ego "Install ego lite, a browser for the agent?" n; then EGO=y; fi
   if ask redteam "Install the red-team skills? (offensive security, authorised testing only)" n; then REDTEAM=y; fi
   # Task 12 (step 10) installs these two extras from $EGO and $REDTEAM.
 
