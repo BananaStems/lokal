@@ -15,7 +15,7 @@ Lokal is a local AI-agent setup for Apple Silicon Macs. The model runs on your m
 curl -fsSL https://raw.githubusercontent.com/BananaStems/lokal/stable/install.sh | bash
 ```
 
-The installer pauses once for your Mac password. To update later, quit Lokal before you run the install line again.
+The installer pauses once for your Mac password. To update later, press M in Lokal to stop the model, quit Lokal, then run the install line again.
 
 ## Tor mode
 

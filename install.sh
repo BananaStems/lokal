@@ -10,6 +10,7 @@ RAW=https://raw.githubusercontent.com/BananaStems/lokal/stable
 
 MODEL_REPO=OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF
 MODEL_BASE=Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS
+MMPROJ=mmproj-Qwen4-35B-A3B-BF16.gguf   # lets the model read images
 
 dry() { [ "${INSTALL_DRYRUN:-0}" = 1 ]; }
 say() { printf '%s\n' "$*"; }
@@ -80,11 +81,8 @@ check_dir() {
 model_dir() { printf '%s/models/qwen4-heretic-v3' "$INSTALL_DIR"; }
 shards_in() { [ -s "$1/$MODEL_BASE-00001-of-00002.gguf" ] && [ -s "$1/$MODEL_BASE-00002-of-00002.gguf" ]; }
 model_present() { shards_in "$(model_dir)"; }
-# model_source: prints the folder of a model already on this Mac (INSTALL_MODEL_FROM, else the old kit's), if both shards are there.
-model_source() {
-  local s=${INSTALL_MODEL_FROM:-$HOME/Desktop/local-agent/models/qwen4-heretic-v3}
-  if shards_in "$s"; then printf '%s' "$s"; fi
-}
+# model_source: prints INSTALL_MODEL_FROM (a folder with the model already on this Mac), if both shards are there.
+model_source() { if [ -n "${INSTALL_MODEL_FROM:-}" ] && shards_in "$INSTALL_MODEL_FROM"; then printf '%s' "$INSTALL_MODEL_FROM"; fi; }
 
 # --- Homebrew helpers (all tolerate a missing brew, for dry runs on a fresh Mac) ---
 formula_ver() { [ -x "${BREW:-}" ] || return 0; "$BREW" list --versions "$1" 2>/dev/null | awk '{print $NF; exit}' || true; }
@@ -154,13 +152,12 @@ set_icon() {
   osascript -l JavaScript -e 'function run(a) { ObjC.import("AppKit"); return $.NSWorkspace.sharedWorkspace.setIconForFileOptions($.NSImage.alloc.initWithContentsOfFile(a[0]), a[1], 0) }' "$1" "$2" >/dev/null 2>&1 || true
 }
 
-# write_command <kit> <desktop-dir>: Lokal.command, two lines, backing up what was there (and the legacy Local Agent.command).
+# write_command <kit> <desktop-dir>: Lokal.command, two lines, backing up what was there.
 write_command() {
-  local kit=$1 d=$2 f="$2/Lokal.command" old="$2/Local Agent.command" want
+  local kit=$1 d=$2 f="$2/Lokal.command" want
   want=$(printf '#!/bin/bash\nexec %q' "$kit/scripts/launch")
   deskfail() { die "Allow Terminal to access the Desktop folder (System Settings > Privacy & Security > Files and Folders), then run the same line again."; }
   keep() { local b="$1.bak"; [ ! -e "$b" ] || b="$1.bak-$(date +%d%m%Y%H%M%S)"; run mv "$1" "$b" || deskfail; say "  old launcher kept as \"$b\""; }
-  [ ! -e "$old" ] || keep "$old"
   if [ -e "$f" ] && [ "$(cat "$f")" = "$want" ]; then
     if [ -x "$f" ]; then already "$f"; else run chmod +x "$f" || deskfail; fi
     set_icon "$kit/scripts/icon.png" "$f"
@@ -213,17 +210,18 @@ redteam_install() {
     else redteam_fail "could not reach the red-team repository. Check your connection and run the same line again."; fi
     return 0
   fi
-  mkdir -p "$INSTALL_DIR/skills"
+  mkdir -p "$INSTALL_DIR/skills" "$RT_TMP/skills"   # trimmed in the temp folder, so the user's own skills are never touched
   for n in $names; do
     src=$(ls -d "$RT_TMP"/up/Skills/*/"$n" 2>/dev/null | head -1 || true)
     if [ -n "$src" ] && [ -f "$src/SKILL.md" ]; then
-      rm -rf "$INSTALL_DIR/skills/$n"; cp -R "$src" "$INSTALL_DIR/skills/$n"
-      find "$INSTALL_DIR/skills/$n" -type l -delete   # the sandbox refuses links
+      cp -R "$src" "$RT_TMP/skills/$n"
+      find "$RT_TMP/skills/$n" -type l -delete   # the sandbox refuses links
       got=$((got + 1))
     else miss="$miss $n"; fi
   done
-  "$py" "$INSTALL_DIR/scripts/trim-skill-descriptions.py" "$INSTALL_DIR/skills" --descriptions "$R/descriptions.tsv" || { redteam_fail "trimming the skill descriptions failed."; return 0; }
-  say "  installed $got red-team skills"
+  "$py" "$INSTALL_DIR/scripts/trim-skill-descriptions.py" "$RT_TMP/skills" --descriptions "$R/descriptions.tsv" || { redteam_fail "trimming the skill descriptions failed."; return 0; }
+  for n in $(ls "$RT_TMP/skills"); do rm -rf "$INSTALL_DIR/skills/$n"; mv "$RT_TMP/skills/$n" "$INSTALL_DIR/skills/$n"; done
+  say "  installed $got red-team skills. They load only in projects with pentest in the name, such as client-pentest."
   [ -z "$miss" ] || say "  not found upstream, skipped:$miss"
 }
 
@@ -331,12 +329,10 @@ main() {
     if [ -d "$INSTALL_DIR/$q" ]; then already "$q/"; else run mkdir -p "$INSTALL_DIR/$q"; fi
   done
 
-  step 6 "Node packages and git hooks"
+  step 6 "Node packages"
   if [ -f "$INSTALL_DIR/node_modules/.package-lock.json" ] && [ ! "$INSTALL_DIR/package-lock.json" -nt "$INSTALL_DIR/node_modules/.package-lock.json" ]; then already "node_modules"; else
     if dry; then say "  would run npm ci in \"$INSTALL_DIR\""; else (cd "$INSTALL_DIR" && npm ci --no-audit --no-fund); fi
   fi
-  if [ "$(git -C "$INSTALL_DIR" config core.hooksPath 2>/dev/null || true)" = scripts/hooks ]; then already "git hooks"
-  else run git -C "$INSTALL_DIR" config core.hooksPath scripts/hooks; fi
 
   step 7 "Tor"
   TORRC=${INSTALL_TORRC:-$PREFIX/etc/tor/torrc}
@@ -377,6 +373,8 @@ main() {
     elif ! dry; then die "Homebrew's hf is missing at $HF."; fi
     run env HF_XET_HIGH_PERFORMANCE=1 "$HF" "${args[@]}" || die "The model download stopped. Your progress is saved: run the same one-line install again to resume."
   fi
+  if [ -s "$M/$MMPROJ" ]; then already "image reading"
+  else run "$HF" download "$MODEL_REPO" "$MMPROJ" --local-dir "$M" || say "  image reading (0.9 GB) did not download; Lokal works without it. Run the same line again to retry."; fi
 
   step 9 "Time Machine"
   if [ -d "$INSTALL_DIR/models" ] && tmutil isexcluded "$INSTALL_DIR/models" 2>/dev/null | grep -q "\[Excluded\]"; then already "models/ excluded"
@@ -402,9 +400,9 @@ main() {
     say "  - The llama.cpp version: run \"brew upgrade llama.cpp\", then run scripts/serve.sh to see the error."
   else
     say "Lokal is installed in \"$INSTALL_DIR\". Double-click Lokal on your Desktop, press n to create your first project."
-    say "The first launch asks for Automation permission (Terminal, System Events). Click OK."
+    say "The first time you use Performance mode, macOS asks to let Terminal control other apps. Click OK."
   fi
-  [ -z "$SELFTEST_SKIPPED" ] || say "The model self-test was skipped because port $SELFTEST_SKIPPED was busy. Lokal needs port $SELFTEST_SKIPPED free: quit whatever is using it before you open Lokal."
+  [ -z "$SELFTEST_SKIPPED" ] || say "The model self-test was skipped because port $SELFTEST_SKIPPED was busy. If that is Lokal's own model, open Lokal and press M to stop it, so the next start uses this version. If it is another program, quit it before you open Lokal."
   if [ -n "$RT_FAILED" ]; then
     case $RT_FAILED in *"no longer available"*) say "Red-team skills: failed ($RT_FAILED)";; *) say "Red-team skills: failed ($RT_FAILED) Run the same line again to retry.";; esac
   fi

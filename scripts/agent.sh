@@ -27,11 +27,12 @@ if [ "$FRESH" = 1 ]; then exec "$TOR_CHECK" newnym; fi
 STOP_TOR=0; STOP_OPEN=0; TITLE_PID=""
 on_exit() {
   [ -z "$TITLE_PID" ] || { kill "$TITLE_PID"; wait "$TITLE_PID"; } 2>/dev/null
-  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -n pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
-  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -n pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
-  [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
   [ "$STOP_TOR" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" >/dev/null 2>&1
   [ "$STOP_OPEN" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" --open >/dev/null 2>&1
+  # Last: this may wait for a password, and the browsers must be gone by then.
+  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
   return 0
 }
 trap on_exit EXIT
@@ -43,7 +44,7 @@ ego_running() {
 }
 
 # local.env CTX (the model's context size) goes into OPENCODE_CONFIG_CONTENT as a providers override; digits only.
-LOCAL_ENV="${LOCAL_ENV:-$ROOT/local.env}"; PROV=""
+LOCAL_ENV="${LOCAL_ENV:-$ROOT/local.env}"; PROV=""; SEC=""
 if [ -f "$LOCAL_ENV" ]; then
   CTX=$(grep -E '^CTX=' "$LOCAL_ENV" | tail -1); CTX=${CTX#CTX=}  # parsed, never sourced
   case "$CTX" in
@@ -63,9 +64,13 @@ if [[ "${1:-}" == projects/* || ( -d "${1:-}" && "$(cd "$1" && pwd -P)/" == "$RO
     XDG_DATA_HOME="$PROJ/.sessions$SEG/data" XDG_STATE_HOME="$PROJ/.sessions$SEG/state" \
     XDG_CACHE_HOME="$PROJ/.sessions$SEG/cache" TMPDIR="$PROJ/.sessions$SEG/tmp" TMPPREFIX="$PROJ/.sessions$SEG/tmp/zsh"  # zsh here-documents ignore TMPDIR
   mkdir -p "$TMPDIR"
+  # opencode.jsonc hides the security skills; this later rule shows them, in security projects only.
+  case "${PROJ##*/}" in *pentest*)
+    SEC=-pentest; PROV="${PROV:+$PROV,}\"permissions\":[{\"action\":\"skill\",\"resource\":\"offensive-*\",\"effect\":\"allow\"}]" ;;
+  esac
   [ -z "$PROV" ] || export OPENCODE_CONFIG_CONTENT="{$PROV}"
   CFGDIR="$ROOT/scripts/project"; CFGDIR_TOR="$ROOT/scripts/project-tor"; SCRATCH="$PROJ/.sessions$SEG/tmp"
-  KITW=/nonexistent-kit PTMP=/private/tmp UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P) OCHOME=$HOME
+  KITW=/nonexistent-kit PTMP=/private/tmp UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)/.." && pwd -P) OCHOME=$HOME
 else
   CFGDIR="$ROOT/scripts/kit"; CFGDIR_TOR="$ROOT/scripts/kit-tor"; SCRATCH="$ROOT/.sessions$SEG/tmp"
   # Kit config by variable; folder discovery is off, so no .opencode/.agents/.claude folder above the kit is read.
@@ -78,6 +83,7 @@ else
 fi
 
 PROFILE="$ROOT/scripts/agent.sb"; PROFILE_ARGS=()
+export OPENCODE_DISABLE_MODELS_FETCH=1   # else every start contacts OpenCode's maker for a model list the kit never uses
 export NODE_PATH="$ROOT/node_modules"   # puppeteer-core for the headless browser, in both modes
 export PIP_CACHE_DIR="${SCRATCH%/tmp}/cache/pip"   # pip ignores XDG on macOS; ~/Library/Caches is outside the sandbox
 if [ "$TOR" = 1 ]; then
@@ -107,6 +113,9 @@ if [ -n "${AGENT_DRYRUN:-}" ]; then
   exit 0
 fi
 
+# The agent cannot create brain/ itself: the sandbox protects the folder.
+if [ "$KITW" = "$ROOT" ]; then "$ROOT/scripts/init-brain.sh" "$ROOT/brain" || exit $?; fi
+
 # Its tools run unsandboxed; nothing in here should be able to reach it. Without the project's XDG_* it finds the real
 # service, and never reads a service.json the agent could have written.
 env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop >/dev/null 2>&1
@@ -121,8 +130,12 @@ if [ "$TOR" = 1 ]; then
 else
   mkdir -p "$SCRATCH"
   if "$TOR_BROWSER" start "$SCRATCH" --open >/dev/null; then STOP_OPEN=1
-  else echo "Browser not started (port 9223 busy?); this session has no web browser." >&2; fi
+  elif h=$(lsof -nP -t -iTCP:9223 -sTCP:LISTEN 2>/dev/null | head -1) && [ -n "$h" ]; then
+    # The agent could drive that browser and read the other session's pages, so do not start beside it.
+    echo "refusing to start: another session's browser holds port 9223 (pid $h). Close that session, or run: kill $h" >&2; exit 1
+  else echo "Browser not started; this session has no web browser." >&2; fi
 fi
+export LOKAL_START="$(basename "$OPENCODE_CONFIG_DIR")$SEC.bin"   # the saved start of this mode: scripts/session-start
 [ "${AGENT_PERF:-}" = 1 ] && { caffeinate -i -w $$ >/dev/null 2>&1 & }
 sandbox-exec -f "$PROFILE" "${PROFILE_ARGS[@]}" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" \
   -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" opencode --standalone "$@"

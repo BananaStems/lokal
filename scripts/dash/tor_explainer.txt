@@ -11,5 +11,5 @@ Limits
 - The exit relay can read traffic that is not HTTPS.
 - This is Chrome through Tor, not Tor Browser: sites can fingerprint it more
   easily.
-- The agent cannot reach localhost or your local network.
+- The agent can reach services on this Mac, but not your local network.
 - Only test systems you are authorised to test.

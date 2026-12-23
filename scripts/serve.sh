@@ -3,9 +3,11 @@
 # CTX, THINK (thinking budget) and MAXGEN (max tokens per reply) override defaults, e.g. CTX=196608 scripts/serve.sh.
 # MTP (draft-mtp) measured on this M3 Pro: code 32.8 -> 48.7 tok/s, prose unchanged, prefill 421 -> 365 tok/s.
 # Keep the default -ub: -ub 2048 with MTP crashed Metal; -ub 1024 and -ngl all gave no gain.
+# --cache-ram (MiB) keeps the main conversation while OpenCode's title request uses the one slot: turn 2 took 33.6 s without, 2.9 s with.
+# ngram-mod drafts from text already in the conversation: file rewrites 60 -> 155 tok/s. p-min 0.6 drops weak drafts: prose 31 -> 35 tok/s.
+# --cors-origins: by default the server answers any website open in a browser here, and /props shows the model's path (your user name).
 # No --mlock: it would pin the 11.5 GB engram that is meant to stay on SSD.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-git -C "$ROOT" config core.hooksPath scripts/hooks  # re-arm the brain commit guard in any fresh copy
 LOCAL_ENV="${LOCAL_ENV:-$ROOT/local.env}"
 if [ -f "$LOCAL_ENV" ]; then  # parsed, never sourced: numbers only; a variable set on the command line wins
   for k in CTX THINK MAXGEN; do
@@ -14,15 +16,22 @@ if [ -f "$LOCAL_ENV" ]; then  # parsed, never sourced: numbers only; a variable 
     [ -n "${!k:-}" ] || [ -z "$v" ] || export "$k=$v"
   done
 fi
-# This runs in a new Terminal window, which on a fresh Mac has no Homebrew on its PATH.
+# Run by hand on a fresh Mac, the shell has no Homebrew on its PATH.
 LOKAL_BREW=${LOKAL_BREW:-/opt/homebrew/bin/brew}
 command -v llama-server >/dev/null || { [ -x "$LOKAL_BREW" ] && eval "$("$LOKAL_BREW" shellenv)"; }
-exec llama-server --metrics \
-  -m "$ROOT/models/qwen4-heretic-v3/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf" \
-  --alias qwen4-heretic --port 8080 -np 1 -c "${CTX:-262144}" -fa on --jinja \
-  -ctk q8_0 -ctv q8_0 --cache-ram 0 \
+MODEL="$ROOT/models/qwen4-heretic-v3/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf"
+MMPROJ="$ROOT/models/qwen4-heretic-v3/mmproj-Qwen4-35B-A3B-BF16.gguf"  # reads images; an install from before it existed starts without
+[ ! -f "$MMPROJ" ] || set -- --mmproj "$MMPROJ" "$@"
+# Saved session starts (scripts/session-start), outside the kit so that sandboxed agents can neither read nor change them.
+# One folder per model file, because a start read by another model gives wrong answers; the other folders are deleted.
+# shortcut: keyed on MODEL, so a run with another -m must pass its own --slot-save-path too.
+STARTS="$HOME/Library/Caches/Lokal/starts"; KEY=$(stat -f %z-%m "$MODEL"); mkdir -p "$STARTS/$KEY"
+find "$STARTS" -mindepth 1 -maxdepth 1 ! -name "$KEY" -exec rm -rf {} +
+exec llama-server --metrics -m "$MODEL" --slot-save-path "$STARTS/$KEY" \
+  --alias qwen4-heretic --port 8080 --cors-origins localhost -np 1 -c "${CTX:-262144}" -fa on --jinja \
+  -ctk q8_0 -ctv q8_0 --cache-ram 4096 \
   --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \
-  --spec-type draft-mtp --prio 2 \
-  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 0.5 \
+  --spec-type draft-mtp,ngram-mod --spec-draft-p-min 0.6 --prio 2 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 \
   --reasoning-budget "${THINK:-8192}" --reasoning-budget-message "Thinking budget reached. Act now." \
   -n "${MAXGEN:-24576}" "$@"  # extra flags pass through; loop backstops: ~4.5 min of thinking, ~13 min per reply at 30 tok/s

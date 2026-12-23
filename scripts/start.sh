@@ -2,6 +2,7 @@
 # Desktop launcher, run outside the sandbox: pick a project, Tor or open mode, performance or normal mode,
 # start Tor and the model, then open OpenCode through scripts/agent.sh. START_TOR, START_PERF = y|n skip the prompts.
 #   scripts/start.sh [projects/<name>]   START_DRYRUN=1 prints the agent.sh line instead of acting
+#   scripts/start.sh --stop-model        stops the hidden model server (the launcher's M key)
 #   scripts/start.sh --match             reads `ps -axo pid=,ppid=,command=` lines, prints "<pid> <kind>" it may stop
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -50,12 +51,14 @@ lpm_parse() {
 
 # Turns Low Power Mode back on for the power sources that had it, or says how.
 lpm_restore() {
-  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -n pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
-  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -n pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
+  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
   [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
 }
 pids() { ps -axo pid=,ppid=,command= | match_procs | awk -v k="$1" '$2 == k { print $1 }'; }
 gone() { for _ in $(seq 1 "$2"); do [ -z "$(pids "$1")" ] && return 0; sleep 1; done; return 1; }
+stop_model() { [ -z "$(pids model)" ] || { kill $(pids model) 2>/dev/null; gone model 10 || kill -9 $(pids model) 2>/dev/null; }; }
+[ "${1:-}" = --stop-model ] && { stop_model; exit 0; }
 holder() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 { print $1 " (pid " $2 ")" }'; }
 healthy() { [ -n "$(pids model)" ] && curl -s -m2 http://127.0.0.1:8080/health | grep -q '"ok"'; } # ours only: another server on :8080 must not pass
 say() { printf '\033[32m✓\033[0m %s\n' "$*"; }
@@ -184,20 +187,22 @@ if [ "$TOR" = 1 ]; then
   say "Tor connected"
 fi
 
-# 4. Model: reuse a healthy server; otherwise replace a stuck one and start it in its own Terminal window.
+# 4. Model: reuse a healthy server; otherwise replace a stuck one and start it hidden, so there is no window to close by accident.
+MODEL_LOG="$HOME/Library/Logs/Lokal/model.log"  # outside the kit, where the sandboxed agents can neither read nor write it
 if [ -z "${RESTART_MODEL:-}" ] && healthy; then
   say "model already running"
 else
-  m=$(pids model)
-  [ -z "$m" ] || { say "stopping the running model server"; kill $m 2>/dev/null; gone model 10 || kill -9 $(pids model) 2>/dev/null; }
+  [ -z "$(pids model)" ] || { say "stopping the running model server"; stop_model; }
   h=$(holder 8080); [ -z "$h" ] || die "port 8080 is held by $h, which this launcher does not manage; quit it, then retry"
-  say "starting the model in its own Terminal window"
-  osascript -e 'on run argv' -e 'tell application "Terminal" to do script "cd " & quoted form of (item 1 of argv) & " && scripts/serve.sh"' -e 'end run' "$ROOT" >/dev/null ||
-    die "could not open a Terminal window: allow it under System Settings > Privacy & Security > Automation"
-  for i in $(seq 1 180); do healthy && break; [ "$i" -lt 10 ] || [ -n "$(pids model)" ] || break; sleep 1; done  # fail fast if it died
-  healthy || die "model not ready (stopped, or not up in 180 s); see its Terminal window"
+  say "starting the model (hidden)"
+  mkdir -p "${MODEL_LOG%/*}"
+  # In its own session (macOS has no setsid command), so closing this window, Ctrl-C or quitting Terminal cannot stop it.
+  perl -MPOSIX=setsid -e 'setsid; exec @ARGV' scripts/serve.sh </dev/null >"$MODEL_LOG" 2>&1 &
+  for _ in $(seq 1 180); do healthy && break; kill -0 $! 2>/dev/null || break; printf .; sleep 1; done; echo  # fail fast if it died
+  healthy || { tail -n 15 "$MODEL_LOG" >&2; die "model not ready (stopped, or not up in 180 s). The end of its log is above; all of it: $MODEL_LOG"; }
   say "model ready"
 fi
+echo "  It stays loaded when you close this window. To free its memory, open Lokal and press M."
 
 # 5. Open OpenCode in this window, Tor or open mode. agent.sh restores Low Power Mode from here on.
 trap - EXIT INT TERM

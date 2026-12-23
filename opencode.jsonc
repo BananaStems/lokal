@@ -4,6 +4,8 @@
   "model": "llamacpp/qwen4-heretic",
   "small_model": "llamacpp/qwen4-heretic",
   "enabled_providers": ["llamacpp"],
+  "share": "disabled",
+  "plugins": ["./scripts/session-start"],
   "providers": {
     "llamacpp": {
       "name": "llama.cpp (local)",
@@ -22,6 +24,11 @@
   // --auto approves everything except these. Shell matching is best effort (docs), so this is a guard, not a sandbox.
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "deny" },
+    // The rules browse with the headless Chrome only. A denied tool also leaves the prompt.
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    // The security skills' list is over half of a session's start. scripts/agent.sh allows them in projects with pentest in the name.
+    { "action": "skill", "resource": "offensive-*", "effect": "deny" },
     { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "shell", "resource": "sudo *", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf *", "effect": "deny" },

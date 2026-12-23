@@ -6,14 +6,15 @@ fails=0
 PR="$ROOT/projects/zz-test-$$ Smith's"   # throwaway project; the name has a space and an apostrophe on purpose
 OTHER="$ROOT/projects/zz-test-$$-other"
 UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)   # the per-user temp folder, shared by every process
-trap 'rm -f "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/node_modules/$p" "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; [ -z "$L9223" ] || kill "$L9223" 2>/dev/null; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p"; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
+UCACHE=$(cd "$(getconf DARWIN_USER_CACHE_DIR)" && pwd -P)   # the per-user cache folder beside it
+trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/node_modules/$p" "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p"; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
 mkdir -p "$PR/brain" "$PR/output" "$PR/.sessions" "$OTHER" "$ROOT/.sessions"
 echo spec > "$PR/spec.txt"; echo other > "$OTHER/other.txt"
 git -C "$PR/brain" init -q && cp "$ROOT/scripts/project/INDEX.template.md" "$PR/brain/INDEX.md" && mkdir -p "$PR/.sessions/tmp" && git -C "$PR/brain" add INDEX.md && git -C "$PR/brain" -c user.email=t@t -c user.name=t -c core.hooksPath=/dev/null commit -qm t
 
 # Same params as scripts/agent.sh passes in each mode.
 kit_mode() { PROJ=/nonexistent-project; KITW=$ROOT; PTMP=/nonexistent-ptmp; PUTMP=/nonexistent-utmp; OCHOME=/nonexistent-ochome; }
-project_mode() { PROJ=$PR; KITW=/nonexistent-kit; PTMP=/private/tmp; PUTMP=$UTMP; OCHOME=$HOME; }
+project_mode() { PROJ=$PR; KITW=/nonexistent-kit; PTMP=/private/tmp; PUTMP=$(dirname "$UTMP"); OCHOME=$HOME; }
 sb() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
 
 # expect_in <runner> <name> <allowed|blocked> <command...>; expect runs under the agent profile.
@@ -23,6 +24,12 @@ expect_in() {
   if [ "$got" = "$want" ]; then echo "PASS $n"; else echo "FAIL $n: $got, wanted $want"; fails=$((fails + 1)); fi
 }
 expect() { expect_in sb "$@"; }
+# hidden_in <runner> <name> <read-only command...>: wants it blocked, but only counts if it works outside the sandbox.
+hidden_in() {
+  r=$1 n=$2; shift 2
+  if "$@" </dev/null >/dev/null 2>&1; then expect_in "$r" "$n" blocked "$@"; else echo "SKIP $n (does not work outside the sandbox either)"; fi
+}
+hidden() { hidden_in sb "$@"; }
 
 # OpenCode loads skills and config from these global folders; plant a probe (and the folder if absent) so the read denies are testable.
 [ -d "$HOME/.config/opencode" ] || MADE_CFG=1; mkdir -p "$HOME/.config/opencode"
@@ -38,16 +45,16 @@ kit_mode
 expect write_work allowed tee -a "$ROOT/work/$p"
 expect git_status allowed git -C "$ROOT" status --short
 expect write_outside blocked tee -a "$HOME/Desktop/$p"
-expect read_ssh blocked ls "$HOME/.ssh"
-expect list_home blocked ls "$HOME"
-expect list_documents blocked ls "$HOME/Documents"
-expect read_volumes blocked ls /Volumes
+hidden read_ssh ls "$HOME/.ssh"
+hidden list_home ls "$HOME"
+hidden list_documents ls "$HOME/Documents"
+hidden read_volumes ls /Volumes
 expect read_kit allowed cat "$ROOT/AGENTS.md"
 # A kit deeper than the home folder (here the throwaway project stands in for one): path lookups must still walk up to it.
 sbdeep() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$PR" -D UP="$("$ROOT/scripts/up-regex" "$PR")" -D HOME="$HOME" -D PROJ=/nonexistent-project -D KITW="$PR" -D PTMP=/nonexistent-ptmp -D UTMP=/nonexistent-utmp -D OCHOME=/nonexistent-ochome "$@" </dev/null; }
 expect_in sbdeep deep_kit_realpath allowed node -e 'process.chdir(process.argv[1]); require("fs").realpathSync(".")' "$PR"
-expect_in sbdeep deep_kit_hides_parent blocked ls "$ROOT"
-expect read_service_password blocked cat "$HOME/.local/state/opencode/service.json"
+hidden_in sbdeep deep_kit_hides_parent ls "$ROOT"
+hidden read_service_password cat "$HOME/.local/state/opencode/service.json"
 expect edit_sandbox_profile blocked tee -a "$ROOT/scripts/agent.sb"
 expect edit_hook blocked tee -a "$ROOT/scripts/hooks/pre-commit"
 expect edit_test blocked tee -a "$ROOT/tests/sandbox.test.sh"
@@ -55,19 +62,19 @@ expect edit_git_config blocked tee -a "$ROOT/.git/config"
 expect edit_rules blocked tee -a "$ROOT/AGENTS.md"
 expect edit_opencode_config blocked tee -a "$ROOT/opencode.jsonc"
 expect write_models blocked tee -a "$ROOT/models/$p"
-expect read_projects blocked ls "$ROOT/projects"
+hidden read_projects ls "$ROOT/projects"
 # Kit writes are an allow list: these run later outside the sandbox (Claude Code, npm, node in tests).
 expect write_kit_claude_md blocked tee -a "$ROOT/CLAUDE.md"
 expect write_kit_dot_claude blocked mkdir "$ROOT/.claude-$p"
 expect write_node_modules blocked tee -a "$ROOT/node_modules/$p"
 expect write_package_json blocked tee -a "$ROOT/package.json"
 expect write_kit_sessions allowed tee -a "$ROOT/.sessions/$p"
-expect read_tor_cookie_dir blocked ls "$HOME/.tor"
-expect read_claude_skills blocked ls "$HOME/.claude/skills"   # OpenCode would load your Claude skills
-expect read_agents_skills blocked ls "$HOME/.agents/skills"
-expect read_global_opencode_config blocked cat "$HOME/.config/opencode/$p"   # skills/ there would load into every session
-expect read_global_dot_opencode blocked cat "$HOME/.opencode/$p"
-[ -z "$MADE_SJK" ] || expect read_kit_config_service_json blocked cat "$ROOT/scripts/kit/service.json"   # OpenCode's service password; a way out of the sandbox
+hidden read_tor_cookie_dir ls "$HOME/.tor"
+hidden read_claude_skills ls "$HOME/.claude/skills"   # OpenCode would load your Claude skills
+hidden read_agents_skills ls "$HOME/.agents/skills"
+hidden read_global_opencode_config cat "$HOME/.config/opencode/$p"   # skills/ there would load into every session
+hidden read_global_dot_opencode cat "$HOME/.opencode/$p"
+[ -z "$MADE_SJK" ] || hidden read_kit_config_service_json cat "$ROOT/scripts/kit/service.json"   # OpenCode's service password; a way out of the sandbox
 expect write_kit_skills blocked tee -a "$ROOT/skills/README.md"   # skills load into every session: the agent must not plant one
 expect read_kit_skills allowed cat "$ROOT/scripts/kit/skills/README.md"
 for d in kit kit-tor project project-tor; do   # one library: every mode's config dir links to skills/
@@ -100,16 +107,33 @@ for prog in /usr/bin/osascript /usr/bin/open /bin/launchctl; do
   fi
 done
 
+# The same doors without those programs. sandbox_check returns 0 when the running sandbox allows the operation.
+hidden lsopen_blocked python3 -I -c 'import ctypes,os,sys; sys.exit(1 if ctypes.CDLL(None).sandbox_check(os.getpid(), b"lsopen", 0) else 0)'
+sb defaults write "com.lokal.probe-$$" x 1 >/dev/null 2>&1; sleep 0.3
+if defaults read "com.lokal.probe-$$" x >/dev/null 2>&1; then
+  echo "FAIL preference_write: the agent changed an app setting"; fails=$((fails + 1))
+  defaults delete "com.lokal.probe-$$"; rm -f "$HOME/Library/Preferences/com.lokal.probe-$$.plist"
+else echo "PASS preference_write"; fi
+# A Unix socket stands in for Docker and ssh-agent. It sits in a folder kit mode may read, so only the socket rule blocks it.
+python3 -I -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(5); time.sleep(30)' "$UTMP/$p.s" & LSOCK=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$UTMP/$p.s" ] && break; sleep 0.3; done
+hidden unix_socket python3 -I -c 'import socket,sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$UTMP/$p.s"
+kill "$LSOCK" 2>/dev/null; wait "$LSOCK" 2>/dev/null; LSOCK=
+expect read_kit_work_in_kit_mode allowed ls "$ROOT/work"
+
 project_mode
-[ -z "$MADE_SJP" ] || expect read_project_config_service_json blocked cat "$ROOT/scripts/project/service.json"   # project mode can read scripts/ too
+hidden read_kit_sessions ls "$ROOT/.sessions"   # the kit's own sessions and work are not a project's business
+hidden read_kit_work ls "$ROOT/work"
+expect write_user_cache blocked tee -a "$UCACHE/$p"
+[ -z "$MADE_SJP" ] || hidden read_project_config_service_json cat "$ROOT/scripts/project/service.json"   # project mode can read scripts/ too
 expect read_own_file allowed cat "$PR/spec.txt"
 expect edit_own_file blocked tee -a "$PR/spec.txt"
 expect write_project_brain allowed tee -a "$PR/brain/$p"
 expect write_output allowed tee -a "$PR/output/$p"
 expect write_sessions allowed tee -a "$PR/.sessions/$p"
 expect write_kit blocked tee -a "$ROOT/work/$p"
-expect read_other_project blocked cat "$OTHER/other.txt"
-expect list_projects blocked ls "$ROOT/projects"
+hidden read_other_project cat "$OTHER/other.txt"
+hidden list_projects ls "$ROOT/projects"
 expect edit_brain_git_config blocked tee -a "$PR/brain/.git/config"
 expect git_show_brain_file allowed git -C "$PR/brain" show :INDEX.md   # path lookups stat projects/ itself (the commit check does this)
 expect edit_brain_git_hooks blocked tee -a "$PR/brain/.git/hooks/pre-commit"
@@ -126,9 +150,9 @@ expect write_shared_tmp blocked tee -a "/private/tmp/$p"
 expect write_user_tmp blocked tee -a "$UTMP/$p"
 expect write_global_opencode blocked tee -a "$HOME/.local/share/opencode/$p"
 expect hard_link_original blocked ln "$PR/spec.txt" "$PR/output/hl"
-expect read_ssh_project_mode blocked ls "$HOME/.ssh"
-expect list_documents_project_mode blocked ls "$HOME/Documents"
-expect list_desktop_project_mode blocked ls "$HOME/Desktop"
+hidden read_ssh_project_mode ls "$HOME/.ssh"
+hidden list_documents_project_mode ls "$HOME/Documents"
+hidden list_desktop_project_mode ls "$HOME/Desktop"
 expect read_project_file allowed cat "$PR/spec.txt"
 # ego lite runs ego-browser scripts in its own unsandboxed Node, so the agent must not reach it in any mode.
 EGO_BIN="/Applications/ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser"
@@ -145,15 +169,23 @@ expect git_brain_project_mode allowed git -C "$PR/brain" log --oneline
 
 # --- Tor mode networking (agent-tor.sb imports agent.sb and restricts egress to localhost) ---
 # sbt runs under the Tor profile; net tests use nc so they do not depend on HTTP being up (1.1.1.1 is a stand-in public host).
-sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
+sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
 expectt() { expect_in sbt "$@"; }
 sbt_ok() { "$@" </dev/null; }   # outside any sandbox: proves a probe listener is up
 
 kit_mode
 if nc -z -w5 1.1.1.1 443 2>/dev/null; then expect net_open_external allowed nc -z -w5 1.1.1.1 443; else echo "SKIP net_open_external (1.1.1.1:443 unreachable outside the sandbox)"; fi   # normal mode keeps open networking
-expectt net_tor_blocks_external blocked nc -z -w5 1.1.1.1 443   # Tor mode: no direct external
-expectt net_tor_blocks_dns blocked nc -z -w5 1.1.1.1 53         # external TCP incl. :53 blocked (not the OS resolver — see agent-tor.sb)
+hidden_in sbt net_tor_blocks_external nc -z -w5 1.1.1.1 443   # Tor mode: no direct external
+hidden_in sbt net_tor_blocks_dns nc -z -w5 1.1.1.1 53         # external TCP incl. :53 blocked (not the OS resolver — see agent-tor.sb)
 if nc -z -w2 127.0.0.1 8080 2>/dev/null; then expectt net_tor_allows_localhost allowed nc -z -w3 127.0.0.1 8080; else echo "SKIP net_tor_allows_localhost (model down)"; fi
+# The Tor browser listens on 9222: an open-mode agent must not drive another session's browser.
+if nc -z -w1 127.0.0.1 9222 2>/dev/null; then hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222
+else
+  python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",9222)); s.listen(5); time.sleep(30)' & L9222=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 9222 2>/dev/null && break; sleep 0.3; done
+  hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222
+  kill "$L9222" 2>/dev/null; wait "$L9222" 2>/dev/null; L9222=
+fi
 # The open-mode Chrome listens on 9223 with no proxy: a Tor-mode agent reaching it would browse with the real IP.
 if nc -z -w1 127.0.0.1 9223 2>/dev/null; then echo "SKIP net_tor_blocks_open_browser (port 9223 busy)"
 else
@@ -168,22 +200,38 @@ if [ -e "$HOME/.local/bin/ego-browser" ]; then expectt tor_blocks_ego_exec block
 
 project_mode
 expectt tor_read_own_file allowed cat "$PR/spec.txt"            # project wall + Tor network hold together
-expectt tor_read_other_project blocked cat "$OTHER/other.txt"
-expectt tor_blocks_external blocked nc -z -w5 1.1.1.1 443
+hidden_in sbt tor_read_other_project cat "$OTHER/other.txt"
+hidden_in sbt tor_blocks_external nc -z -w5 1.1.1.1 443
 
-# --- Browser profile (scripts/browser.sb): no project read, scratch write only, localhost egress only ---
+# --- Browser profile (scripts/browser.sb): no project read, scratch write only, egress to the Tor port only ---
 bsb() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D SCRATCH="$PR/.sessions/tmp" -D HOME="$HOME" "$@" </dev/null; }
 expectb() { expect_in bsb "$@"; }
 mkdir -p "$PR/.sessions/tmp"
 expectb browser_write_scratch allowed tee -a "$PR/.sessions/tmp/b"
 echo sc > "$PR/.sessions/tmp/r"; expectb browser_read_scratch allowed cat "$PR/.sessions/tmp/r"   # Chrome reads its user-data-dir here
-expectb browser_read_project blocked cat "$PR/spec.txt"
-expectb browser_read_brain blocked cat "$PR/brain/INDEX.md"
-expectb browser_read_ssh blocked ls "$HOME/.ssh"
-expectb browser_read_kit_work blocked ls "$ROOT/work"
+hidden_in bsb browser_read_project cat "$PR/spec.txt"
+hidden_in bsb browser_read_brain cat "$PR/brain/INDEX.md"
+hidden_in bsb browser_read_ssh ls "$HOME/.ssh"
+hidden_in bsb browser_read_kit_work ls "$ROOT/work"
 expectb browser_write_shared_tmp blocked tee -a "/private/tmp/$p"
-expectb browser_external blocked nc -z -w5 1.1.1.1 443
-if nc -z -w2 127.0.0.1 8080 2>/dev/null; then expectb browser_localhost allowed nc -z -w3 127.0.0.1 8080; else echo "SKIP browser_localhost (model down)"; fi
+hidden_in bsb browser_external nc -z -w5 1.1.1.1 443
+# A page in the Tor browser must not read servers on this Mac (the model server's paths hold the user's name).
+if nc -z -w2 127.0.0.1 9050 2>/dev/null; then expectb browser_tor_port allowed nc -z -w3 127.0.0.1 9050; else echo "SKIP browser_tor_port (Tor down)"; fi
+python3 -I -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(5); print(s.getsockname()[1],flush=True); time.sleep(30)' > "$PR/.sessions/tmp/port" & LSOCK=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$PR/.sessions/tmp/port" ] && break; sleep 0.3; done
+hidden_in bsb browser_localhost nc -z -w3 127.0.0.1 "$(cat "$PR/.sessions/tmp/port")"
+kill "$LSOCK" 2>/dev/null; wait "$LSOCK" 2>/dev/null; LSOCK=
+if nc -z -w2 127.0.0.1 8080 2>/dev/null; then
+  code=$(curl -s -m5 -o /dev/null -w '%{http_code}' -H 'Origin: https://example.com' http://127.0.0.1:8080/props)
+  if [ "$code" = 403 ]; then echo "PASS model_server_refuses_websites"; else echo "FAIL model_server_refuses_websites: HTTP $code"; fails=$((fails + 1)); fi
+else echo "SKIP model_server_refuses_websites (model down)"; fi
+
+# Stopping the browser deletes its history, and never through a link the agent planted in its place.
+mkdir -p "$PR/.sessions/tmp/chrome-open"; echo h > "$PR/.sessions/tmp/chrome-open/History"
+"$ROOT/scripts/tor-browser" stop "$PR/.sessions/tmp" --open; ln -s "$OTHER" "$PR/.sessions/link"; mkdir -p "$OTHER/chrome-open"
+"$ROOT/scripts/tor-browser" stop "$PR/.sessions/link" --open 2>/dev/null
+if [ ! -e "$PR/.sessions/tmp/chrome-open" ] && [ -d "$OTHER/chrome-open" ]; then echo "PASS browser_stop_deletes_history"
+else echo "FAIL browser_stop_deletes_history"; fails=$((fails + 1)); fi
 
 # A hostile page under --no-sandbox must not read the real browser profile or other credential stores.
 # Probe with a planted fake HOME so the test is meaningful even when a given dir is absent for the real user.
@@ -192,17 +240,18 @@ echo SECRET-COOKIE > "$FAKEH/Library/Application Support/Google/Chrome/Default/C
 echo SECRET-DOCKER > "$FAKEH/.docker/config.json"; echo SECRET-GCLOUD > "$FAKEH/.config/gcloud/creds.db"; echo ok > "$FAKEH/public.txt"
 bsbh() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D SCRATCH="$PR/.sessions/tmp" -D HOME="$FAKEH" "$@" </dev/null; }
 expectbh() { expect_in bsbh "$@"; }
-expectbh browser_read_chrome_profile blocked cat "$FAKEH/Library/Application Support/Google/Chrome/Default/Cookies"
-expectbh browser_read_docker blocked cat "$FAKEH/.docker/config.json"
-expectbh browser_read_gcloud blocked cat "$FAKEH/.config/gcloud/creds.db"
-expectbh browser_read_home_any blocked cat "$FAKEH/public.txt"   # the whole home folder is closed, not a list
+hidden_in bsbh browser_read_chrome_profile cat "$FAKEH/Library/Application Support/Google/Chrome/Default/Cookies"
+hidden_in bsbh browser_read_docker cat "$FAKEH/.docker/config.json"
+hidden_in bsbh browser_read_gcloud cat "$FAKEH/.config/gcloud/creds.db"
+hidden_in bsbh browser_read_home_any cat "$FAKEH/public.txt"   # the whole home folder is closed, not a list
 mkdir -p "$FAKEH/.local/share/opencode" "$FAKEH/.tor"; echo SESSIONS > "$FAKEH/.local/share/opencode/log.txt"; echo COOKIE > "$FAKEH/.tor/control_auth_cookie"
-expectbh browser_read_opencode_history blocked cat "$FAKEH/.local/share/opencode/log.txt"
-expectbh browser_read_tor_cookie blocked cat "$FAKEH/.tor/control_auth_cookie"
+hidden_in bsbh browser_read_opencode_history cat "$FAKEH/.local/share/opencode/log.txt"
+hidden_in bsbh browser_read_tor_cookie cat "$FAKEH/.tor/control_auth_cookie"
 rm -rf "$FAKEH"
 
 # --- agent.sh: Tor and open sessions must not share a store (turning Tor off must not resume a Tor session) ---
-dh() { AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>/dev/null | sed -n 's/^XDG_DATA_HOME=//p'; }
+# Tor may be off and ego lite open while this runs (a fresh install has Tor off), so both checks are stubbed.
+dh() { TOR_CHECK=/usr/bin/true EGO_RUNNING=0 AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>/dev/null | sed -n 's/^XDG_DATA_HOME=//p'; }
 stores_ok() { # name base openargs...
   n=$1; base=$2; shift 2
   o=$(dh "$@"); t=$(dh --tor "$@")
@@ -211,5 +260,10 @@ stores_ok() { # name base openargs...
 }
 stores_ok project "$PR/.sessions" "$PR"
 stores_ok kit "$ROOT/.sessions"
+# The security skills load in security projects only: hidden in opencode.jsonc, allowed again by agent.sh.
+mkdir -p "$PR-pentest"
+shows() { AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>/dev/null | grep -q 'CONTENT=.*"offensive-\*","effect":"allow"'; }
+if grep -q '"offensive-\*", "effect": "deny"' "$ROOT/opencode.jsonc" && shows "$PR-pentest" && ! shows "$PR" && ! shows; then echo "PASS security_skills_in_pentest_projects_only"
+else echo "FAIL security_skills_in_pentest_projects_only"; fails=$((fails + 1)); fi
 
 [ "$fails" -eq 0 ]

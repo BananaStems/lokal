@@ -86,7 +86,7 @@ class State:
     def handle_key(self, key):
         last = max(len(self.projects) - 1, 0)
         if len(key) == 1:
-            key = key.lower()  # Shift or Caps Lock must not disable T, N, P, Q
+            key = key.lower()  # Shift or Caps Lock must not disable T, N, P, Q, M
         if key in ("KEY_RIGHT", "KEY_DOWN"):
             self.selected = min(self.selected + 1, last)
         elif key in ("KEY_LEFT", "KEY_UP"):
@@ -101,6 +101,8 @@ class State:
             return "quit"
         elif key == "n":
             return "new"
+        elif key == "m":
+            return "stop-model"
         return None
 
 

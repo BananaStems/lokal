@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs Google Chrome for Tor mode under scripts/browser.sb, with all traffic via the local Tor SOCKS port.
 #   tor-browser start <scratch-dir> [--open]   launch headless Chrome, print its CDP endpoint
-#   tor-browser stop  <scratch-dir> [--open]   kill it
+#   tor-browser stop  <scratch-dir> [--open]   kill it and delete its profile (history, cookies, cache)
 # --open: open mode for people without ego lite: direct network (browser-open.sb), port 9223, profile chrome-open, images on.
 # shortcut: fixed CDP ports (9222 Tor, 9223 open) — one of each at a time; raise to per-session ports if more must run.
 set -u
@@ -30,8 +30,10 @@ case "$cmd" in
     rm -rf "$SCRATCH/$DIR" "$SCRATCH/$DIR.log" "$SCRATCH/$DIR.pid"
     mkdir -p "$SCRATCH/$DIR"
     set -C  # noclobber: a log link the agent plants after the rm makes the redirect fail, never write through it
+    # The --disable flags stop Chrome fetching 144 MB for every fresh profile; the cost is no Safe Browsing lists.
     sandbox-exec -f "$PROFILE" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} -D SCRATCH="$SCRATCH" -D HOME="$HOME" \
       "$CHROME" --headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain \
+      --disable-component-update --disable-background-networking --disable-features=OptimizationGuideModelDownloading,OptimizationHints \
       ${NETFLAGS[@]+"${NETFLAGS[@]}"} --remote-debugging-port="$PORT" \
       --user-data-dir="$SCRATCH/$DIR" about:blank >"$SCRATCH/$DIR.log" 2>&1 &
     pid=$!   # no pid file: the agent could link it to any file and stop must not trust it anyway
@@ -47,7 +49,14 @@ case "$cmd" in
   stop)
     # Match on our own launch flag, fixed-string (pgrep -f takes a regex; project names may hold ( or +).
     # Trailing space: our launch line always has about:blank after the flag, so chrome never matches chrome-open.
-    ps -axo pid=,command= | grep -F -- "--user-data-dir=$SCRATCH/$DIR " | awk '{print $1}' | xargs kill 2>/dev/null
+    # The second grep keeps the first one's own command line out.
+    ours() { ps -axo pid=,command= | grep -F -- "--user-data-dir=$SCRATCH/$DIR " | grep -F "/Google Chrome" | awk '{print $1}'; }
+    ours | xargs kill 2>/dev/null
+    for _ in $(seq 1 20); do [ -z "$(ours)" ] && break; sleep 0.25; done
+    ours | xargs kill -9 2>/dev/null
+    # As in start: never delete through a link the agent planted.
+    for f in "$(dirname "$SCRATCH")" "$SCRATCH"; do [ -L "$f" ] && { echo "refusing: $f is a symlink" >&2; exit 1; }; done
+    rm -rf "$SCRATCH/$DIR" "$SCRATCH/$DIR.log"
     exit 0 ;;
   *)
     echo "usage: tor-browser start|stop <scratch-dir> [--open]" >&2; exit 2 ;;

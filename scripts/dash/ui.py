@@ -2,24 +2,29 @@
 import curses, locale, os, shlex, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from dash import state, status
+from dash import art, state, status
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BANNER = [
-    " ██╗      ██████╗ ██╗  ██╗ █████╗ ██╗     ",
-    " ██║     ██╔═══██╗██║ ██╔╝██╔══██╗██║     ",
-    " ██║     ██║   ██║█████╔╝ ███████║██║     ",
-    " ██║     ██║   ██║██╔═██╗ ██╔══██║██║     ",
-    " ███████╗╚██████╔╝██║  ██╗██║  ██║███████╗",
-    " ╚══════╝ ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝",
-]
 KEYS = {curses.KEY_LEFT: "KEY_LEFT", curses.KEY_RIGHT: "KEY_RIGHT", curses.KEY_UP: "KEY_UP",
         curses.KEY_DOWN: "KEY_DOWN", curses.KEY_ENTER: "KEY_ENTER"}
-G, M, Y, DIM, SEL, BOX, W = 1, 3, 4, 5, 6, 7, 8  # colour pair ids
+# DOS green, dark to light, as xterm-256 colours; amber is for warnings only. LOW: the same in a terminal with 8 colours.
+BK, DIM, FRAME, LO, MID, HI, WHITE, AMBER = 16, 22, 28, 35, 41, 120, 194, 214
+LOW = {BK: 0, DIM: 2, FRAME: 2, LO: 2, MID: 2, HI: 2, WHITE: 7, AMBER: 3}
+PIXEL = {"r": DIM, "k": BK, "d": FRAME, "m": MID, "l": HI, "w": WHITE, " ": BK}
+PAIRS = {}
+SHOWN = 4  # project rows on screen
 
 
-def P(n):
-    return curses.color_pair(n) if curses.has_colors() else 0  # a terminal without colour (vt100) has no pairs
+def C(fg, bg=BK):
+    """Attribute for a text and background colour; the pair is made on first use."""
+    if not curses.has_colors():  # a terminal without colour (vt100) has no pairs
+        return 0
+    if curses.COLORS < 256:
+        fg, bg = LOW[fg], LOW[bg]
+    if (fg, bg) not in PAIRS:
+        PAIRS[fg, bg] = len(PAIRS) + 1
+        curses.init_pair(PAIRS[fg, bg], fg, bg)
+    return curses.color_pair(PAIRS[fg, bg])
 
 
 class Poller(threading.Thread):
@@ -51,92 +56,107 @@ def put(win, y, x, text, attr=0):
         pass  # drawing at the last cell raises; harmless
 
 
-def key_panel(st):
-    """(column, row, key, plain-words action, dim) for the key panel under the Mode row."""
-    have = bool(st.projects)
-    return (
-        (1, 0, "←→", "choose project", False),
-        (1, 1, "N", "new project" if have else "create your first project", False),
-        (33, 0, "T", "Tor: on  (turn off)" if st.tor else "Tor: off  (turn on)", False),
-        (33, 1, "⏎", "start session", not have),
-        (58, 0, "P", "Performance: " + ("on" if st.perf else "off"), False),
-        (58, 1, "Q", "quit", False),
-    )
+def centred(win):
+    """The 80x24 area in the middle of the window, so a bigger window keeps the layout."""
+    rows, cols = win.getmaxyx()
+    return win.derwin(24, 80, (rows - 24) // 2, (cols - 80) // 2) if state.fits(cols, rows) else win
 
 
-def tor_rows(st, tor):
-    """The Tor and Exit rows of the Status box: (label, text, colour) with colour one of G, Y, DIM, W."""
-    if not st.tor:  # Open mode: Tor is not in use, so its state and exit IP would mislead (shortened to fit the 19-cell box)
-        return [("Tor", "○ not used (Open)", DIM), ("Exit", "-", W)]
-    ts = tor.get("state")
-    if ts == "starting":
-        t = ("● starting", Y)
-    else:
-        t = (("● " if ts == "connected" else "○ ") + (ts or "checking"), G if ts == "connected" else DIM)
-    return [("Tor", *t), ("Exit", (tor.get("exit") or "-") if ts == "connected" else "-", W)]
+def pixels(win, y, x, rows):
+    """Draw pixel art, two pixel rows to a line of text. The lower half block: Terminal's own font leaves a gap above the upper one."""
+    if not curses.has_colors():
+        return
+    for j in range(0, len(rows), 2):
+        low = rows[j + 1] if j + 1 < len(rows) else " " * len(rows[j])
+        for i, (a, b) in enumerate(zip(rows[j], low)):
+            if a + b != "  ":
+                put(win, y + j // 2, x + i, "▄", C(PIXEL[b], PIXEL[a]))
 
 
-def draw(win, st, snap, msg=""):
+def block(bg):
+    """Black text on a solid colour: the selected project and the one thing Enter does."""
+    return (C(BK, bg) if curses.has_colors() else curses.A_REVERSE) | curses.A_BOLD
+
+
+def cap(win, y, x, key, text, on=True, gap=1):
+    """A key and what it does. Dim when the key has nothing to do right now."""
+    put(win, y, x, f"[{key}]", C(LO if on else FRAME))
+    if on:
+        put(win, y, x + 1, key, C(WHITE) | curses.A_BOLD)
+    put(win, y, x + len(key) + 2 + gap, text, C(HI if on else FRAME))
+
+
+def box(win, y, x, width, rows, title):
+    put(win, y, x, "╔" + "═" * (width - 2) + "╗", C(FRAME))
+    for i in range(y + 1, y + rows + 1):
+        put(win, i, x, "║", C(FRAME)); put(win, i, x + width - 1, "║", C(FRAME))
+    put(win, y + rows + 1, x, "╚" + "═" * (width - 2) + "╝", C(FRAME))
+    put(win, y, x + 2, f" {title} ", C(HI) | curses.A_BOLD)
+
+
+def switch(win, y, key, name, on, text, warn=False):
+    """A key that turns something on or off. Below it: what it would give you (off) or will do (on)."""
+    cap(win, y, 33, key, name)
+    put(win, y, 52, "     ", C(BK, MID if on else DIM))
+    put(win, y, 55 if on else 52, "  ", C(BK, WHITE if on else LO))
+    put(win, y, 58, "ON" if on else "OFF", C(WHITE if on else LO) | curses.A_BOLD)
+    put(win, y + 1, 37, text, C(AMBER if warn else MID))
+
+
+def tor_text(on, tor, ego):
+    """The line under the Tor switch, in at most 40 characters."""
+    if not on:
+        return "Turn on to hide your IP address."
+    if ego:  # start.sh closes it: it is not routed through Tor
+        return "Hides your IP. ego lite will close."
+    if tor.get("state") == "connected":
+        return f"Websites see {tor['exit']} instead."
+    return "Connecting to Tor..." if tor.get("state") == "starting" else "Hides your IP address. Loads slower."
+
+
+def draw(win, st, snap):
     win.erase()
     rows, cols = win.getmaxyx()
     if not state.fits(cols, rows):
         put(win, 0, 0, "Make the window bigger (80×24)")
         return win.refresh()
-    for i, line in enumerate(BANNER):
-        put(win, i, 0, line, P(M) | curses.A_BOLD)
+    w, have = centred(win), bool(st.projects)
     tor, mod, mach = snap["tor"] or {}, snap["model"] or {}, snap["machine"] or {}
-    dot = lambda on, word: ("● " + word, P(G)) if on else ("○ " + word, P(DIM))
-    tor_part = [(a, b, P(c)) for a, b, c in tor_rows(st, tor)]
-    ms = mod.get("state")
-    m_txt = dot(ms == "ready", ms or "checking") if ms != "loading" else ("● loading", P(Y))
-    tps = mod.get("tps")
-    gpu = mach.get("gpu_limit_mb")
-    left = [*tor_part,
-            ("Model", *m_txt), ("Speed", "-" if tps is None else f"{tps:.0f} tok/s", P(W))]
-    ego = mach.get("ego")
-    right = [("RAM", f"{mach['ram_used_gb']:.0f} / {mach['ram_total_gb']:.0f} GB" if mach else "-", P(W)),
-             ("GPU", "-" if not mach else "default" if not gpu else f"{gpu / 1000:.1f} GB limit", P(W)),
-             ("Disk", f"{mach['disk_free_gb']:.0f} GB free" if mach else "-", P(W))]
-    if ego is not None:
-        right.append(("ego", "● running" if ego else "○ not running", P(G) if ego else P(DIM)))
-    box = P(BOX)
-    top = 7
-    put(win, top, 0, "┌ Status ───────────────────┬ Machine ───────────────────┐", box)
-    for i in range(4):
-        put(win, top + 1 + i, 0, "│", box); put(win, top + 1 + i, 28, "│", box); put(win, top + 1 + i, 57, "│", box)
-        for x, rowset in ((2, left), (30, right)):
-            if i < len(rowset):
-                label, val, attr = rowset[i]
-                put(win, top + 1 + i, x, f"{label:<7}", 0); put(win, top + 1 + i, x + 7, val, attr)
-    put(win, top + 5, 0, "└───────────────────────────┴────────────────────────────┘", box)
-    y = top + 7
-    put(win, y, 0, "Projects", P(W) | curses.A_BOLD)
-    x = 11
-    if not st.projects:
-        put(win, y, x, "No projects yet: press n to create one", P(Y))
-    first = 0  # scroll so the selected name is always drawn
-    while first < st.selected and x + sum(len(n) + 3 for n in st.projects[first:st.selected + 1]) + 1 > cols:
-        first += 1
-    for i, name in enumerate(st.projects[first:], first):
-        if x + len(name) + 4 > cols:
-            break
+    pixels(w, 1, 2, art.LOGO)
+    pixels(w, 5, 54, art.WORM)
+
+    put(w, 8, 2, "PROJECTS", C(HI) | curses.A_BOLD)
+    if have:
+        put(w, 8, 12, f"{st.selected + 1} of {len(st.projects)}", C(LO))
+        cap(w, 8, 34, "↑↓", "choose")
+    else:
+        put(w, 9, 2, "None yet. Press ENTER to create one.", C(AMBER))
+    first = max(0, min(st.selected - 1, len(st.projects) - SHOWN))  # scroll so the selected name is always drawn
+    for i, name in enumerate(st.projects[first:first + SHOWN], first):
         sel = i == st.selected
-        put(win, y, x, f" › {name} " if sel else f" {name} ", P(SEL) if sel else 0)
-        x += len(name) + (5 if sel else 3)
-    put(win, y + 1, 0, "Mode", P(W) | curses.A_BOLD)
-    put(win, y + 1, 11, " Tor ", P(SEL) if st.tor else 0); put(win, y + 1, 16, "Open ", 0 if st.tor else P(SEL))
-    put(win, y + 1, 24, "Perf", P(W) | curses.A_BOLD); put(win, y + 1, 30, "On" if st.perf else "Off", P(Y) if st.perf else P(DIM))
-    key = P(SEL) | curses.A_BOLD if curses.has_colors() else curses.A_REVERSE | curses.A_BOLD
-    if st.perf:  # P is one keypress; say what it does before Enter
-        put(win, y + 4, 0, "Performance mode quits your other apps and stops background services.", P(Y))
-    panel = key_panel(st)
-    for px, py, k, text, dim in panel:
-        put(win, y + 2 + py, px, f"{k:^3}", key | curses.A_DIM if dim else key)
-        put(win, y + 2 + py, px + 4, text, P(DIM) if dim else 0)
+        put(w, 9 + i - first, 2, f" {'►' if sel else ' '} {name:<40}", block(MID) if sel else C(HI))
+
+    box(w, 14, 1, 30, 4, "COMMANDS")
+    ms, enter = mod.get("state"), "Start " + st.projects[st.selected] if have else "Create a project"
+    put(w, 15, 2, f" ENTER   {enter if len(enter) < 19 else enter[:17] + '…':<19}", block(HI))
+    for y, k, text, on in ((16, "N", "New project", True), (17, "M", "Stop AI model", ms in ("ready", "loading")), (18, "Q", "Quit", True)):
+        cap(w, y, 5, k, text, on, 3)
+
+    box(w, 14, 31, 48, 4, "SWITCHES")
+    switch(w, 15, "T", "Tor", st.tor, tor_text(st.tor, tor, mach.get("ego")))
+    switch(w, 17, "P", "Performance", st.perf,  # one keypress; say what it does before Enter
+           "Quits your apps and background services." if st.perf else "Turn on to give the AI more memory.", st.perf)
+
+    box(w, 20, 1, 78, 1, "STATUS")
+    model, colour = {"ready": ("● ready", HI), "loading": ("● loading", AMBER), "off": ("○ off", LO)}.get(ms, ("○ checking", LO))
+    tps, gpu = mod.get("tps"), mach.get("gpu_limit_mb")
+    for x, label, value, c in ((3, "AI model", model, colour), (20, "", "" if tps is None else f"{tps:.0f} tok/s", MID),
+                               (31, "Memory", f"{mach['ram_used_gb']:.0f} of {mach['ram_total_gb']:.0f} GB" if mach else "-", HI),
+                               (51, "Disk", f"{mach['disk_free_gb']:.0f} GB free" if mach else "-", HI),
+                               (69, "GPU" if gpu else "", f"{gpu / 1024:.0f} GB" if gpu else "", HI)):
+        put(w, 21, x, label, C(LO)); put(w, 21, x + len(label) + 1, value, C(c))
     if snap["warn"]:
-        put(win, y + 5, 0, snap["warn"][: cols - 1], P(Y))
-    if msg:
-        put(win, y + 6, 0, msg, P(DIM))
+        put(w, 23, 2, snap["warn"][:77], C(AMBER))
     win.refresh()
 
 
@@ -145,23 +165,28 @@ def reveal(path):
     subprocess.run(["open", path], check=False, timeout=10)
 
 
-def ask(win, prompt, hint="", err=""):
-    """One-line input. Returns the text, or None on Esc."""
+def ask(win, title, text="", err="", typed=True, keys=(("ENTER", "Confirm"), ("ESC", "Cancel"))):
+    """A question or notice (typed=False). Returns the text, or None on Esc."""
     win.timeout(-1)
     try:
-        curses.curs_set(1)
+        curses.curs_set(int(typed))
     except curses.error:
         pass
     buf = ""
     while True:
         win.erase()
-        put(win, 1, 1, prompt, P(W) | curses.A_BOLD)
-        put(win, 2, 1, hint, P(DIM))
-        put(win, 4, 1, "> " + buf[-70:])
-        if err:
-            put(win, 6, 1, err[:78], P(Y))
-        put(win, 8, 1, "Enter to confirm · Esc to cancel", P(DIM))
-        win.move(4, min(3 + len(buf), 77))
+        w = centred(win)
+        put(w, 2, 3, title, C(HI) | curses.A_BOLD)
+        put(w, 4, 3, text[:76], C(MID))
+        if typed:
+            put(w, 6, 3, "> " + buf[-70:], C(WHITE))
+        put(w, 8, 3, err[:76], C(AMBER))
+        x = 3
+        for k, what in keys:
+            cap(w, 10 if typed else 6, x, k, what)
+            x += len(k) + len(what) + 6
+        y0, x0 = w.getbegyx()
+        win.move(y0 + 6, x0 + min(5 + len(buf), 77))
         win.refresh()
         try:
             k = win.get_wch()
@@ -174,7 +199,7 @@ def ask(win, prompt, hint="", err=""):
             break
         if k in ("\x7f", "\b", curses.KEY_BACKSPACE):
             buf = buf[:-1]
-        elif isinstance(k, str) and k.isprintable():
+        elif typed and isinstance(k, str) and k.isprintable():
             buf += k
     try:
         curses.curs_set(0)
@@ -184,11 +209,19 @@ def ask(win, prompt, hint="", err=""):
     return buf
 
 
+def notice(win, title, text):
+    ask(win, title, text, typed=False, keys=(("ENTER", "Continue"),))
+
+
+def wait(win, text):
+    win.erase(); put(centred(win), 2, 3, text, C(HI)); win.refresh()
+
+
 def new_project(win, kit, existing):
     """Ask for a name and an optional folder, create the project. Returns its name, or None if cancelled."""
     err = ""
     while True:  # name
-        name = ask(win, "New project name", "lower-case letters, digits and hyphens, like client-site", err)
+        name = ask(win, "New project name", "Lower-case letters, digits and hyphens, like client-site", err)
         if not name:
             return None
         err = state.valid_project_name(name.strip(), existing) or ""
@@ -221,19 +254,19 @@ def new_project(win, kit, existing):
     except (OSError, subprocess.TimeoutExpired) as e:
         problem, code = str(e), -1
     if problem and not (code == 1 and os.path.isdir(proj) and not os.path.islink(proj)):
-        ask(win, "Could not create the project", problem[:78], "Press Esc")
+        notice(win, "Could not create the project", problem)
         return None
     if problem:
-        ask(win, "Project created, with a warning", problem[:78], "Press Esc to continue")
+        notice(win, "Project created, with a warning", problem)
     copied, failed = 0, False
     if src:
-        win.erase(); put(win, 1, 1, "Copying files, please wait..."); win.refresh()  # a big folder takes minutes
+        wait(win, "Copying files, please wait...")  # a big folder takes minutes
         try:
             copied = state.copy_into(src, proj, kit)
         except (ValueError, state.CopyError) as e:
             failed = True
             copied = getattr(e, "copied", 0)
-            ask(win, f"Copied {copied} files, then failed" if copied else "Copying failed", str(e)[:78], "Press Esc")
+            notice(win, f"Copied {copied} files, then failed" if copied else "Copying failed", str(e))
     if not copied and not failed:
         reveal(proj)
     return name
@@ -243,9 +276,10 @@ def explainer(win):
     """Show the Tor explainer; True on Enter, False on q."""
     text = open(os.path.join(HERE, "tor_explainer.txt"), encoding="utf-8").read().splitlines()
     win.erase()
+    w = centred(win)
     for i, line in enumerate(text):
-        put(win, i, 1, line, P(Y) | curses.A_BOLD if i in (0, 4) else 0)
-    put(win, len(text) + 1, 1, "Enter to continue · q to go back", P(DIM))
+        put(w, i + 2, 2, line, C(HI) | curses.A_BOLD if i in (0, 5) else C(MID))
+    cap(w, len(text) + 4, 2, "ENTER", "Continue"); cap(w, len(text) + 4, 22, "Q", "Go back")
     win.refresh()
     while True:
         k = win.getch()
@@ -260,12 +294,7 @@ def run(win, kit):
         curses.curs_set(0)
     except curses.error:
         pass
-    if curses.has_colors():
-        curses.use_default_colors()
-        grey = 8 if curses.COLORS >= 16 else 7
-        for pid, fg, bg in ((G, 2, -1), (M, 5, -1), (Y, 3, -1), (DIM, grey, -1), (SEL, 15 if curses.COLORS >= 16 else 7, 4),
-                            (BOX, grey, -1), (W, 15 if curses.COLORS >= 16 else 7, -1)):
-            curses.init_pair(pid, fg, bg)
+    win.bkgd(" ", C(MID))  # our own black behind everything, so a light Terminal theme reads the same
     st, poller = state.State(state.list_projects(kit)), Poller()
     poller.start()
     win.timeout(250)
@@ -283,6 +312,11 @@ def run(win, kit):
             st.selected = min(st.selected, max(len(st.projects) - 1, 0))
             if name in st.projects:
                 st.selected = st.projects.index(name)
+        if action == "stop-model" and (poller.snap["model"] or {}).get("state") in ("ready", "loading"):
+            if ask(win, "Stop the AI model?", "This frees its memory. Any open session stops answering.", typed=False,
+                   keys=(("ENTER", "Stop it"), ("ESC", "Keep it running"))) is not None:
+                wait(win, "Stopping the AI model...")
+                subprocess.run([os.path.join(kit, "scripts", "start.sh"), "--stop-model"], stdin=subprocess.DEVNULL, capture_output=True)
         if action == "start":
             if st.tor:
                 win.timeout(-1)

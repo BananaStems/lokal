@@ -34,7 +34,7 @@ def trim_frontmatter(fm):
     """Return fm with only the description value trimmed; all other keys untouched."""
     meta = yaml.safe_load(fm)
     new_desc = first_sentence(meta["description"])
-    new_fm, n = _DESC_BLOCK.subn("description: " + json.dumps(new_desc, ensure_ascii=False), fm)
+    new_fm, n = _DESC_BLOCK.subn(lambda _: "description: " + json.dumps(new_desc, ensure_ascii=False), fm)
     if n != 1:
         raise ValueError(f"expected one description block, found {n}")
     after = yaml.safe_load(new_fm)  # must still parse, keep every key, change only the description
@@ -81,6 +81,8 @@ def _self_check():
     new_fm, _, _ = trim_frontmatter(fm)
     m = yaml.safe_load(new_fm)
     assert m == {"name": "x", "description": "First one.", "allowed-tools": "Bash, Read", "license": "MIT"}, m
+    new_fm, _, _ = trim_frontmatter("name: x\ndescription: Get NT AUTHORITY\\SYSTEM now. Next.")  # a backslash survives the rewrite
+    assert yaml.safe_load(new_fm)["description"] == "Get NT AUTHORITY\\SYSTEM now.", new_fm
     # descriptions_file_applied: the named skill gets the file's text, the others keep the trimmed one.
     import tempfile
     with tempfile.TemporaryDirectory() as d:

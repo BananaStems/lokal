@@ -2,7 +2,7 @@
 (allow default)
 ; Params: ROOT (kit), UP (regex of ROOT's parent folders), HOME, PROJ (project folder, or /nonexistent-project in kit mode),
 ; KITW (ROOT in kit mode, /nonexistent-kit in project mode),
-; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user temp folder, HOME; kit mode: /nonexistent-*). Later rules win.
+; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user's temp and cache folders, HOME; kit mode: /nonexistent-*). Later rules win.
 ; Reads: your home folder and other drives are hidden; only the kit (or project), OpenCode's folders and the tools below show.
 (deny file-read* (subpath "/Users") (subpath "/Volumes"))
 ; Metadata (stat, no listing or contents) stays visible where path lookups walk: the kit's parent folders
@@ -18,6 +18,15 @@
   ; git exits if it cannot read its global settings.
   (literal (string-append (param "HOME") "/.gitconfig"))
   (subpath (string-append (param "HOME") "/.config/git")))
+; Project mode: the kit's own sessions, work and brain stay hidden (KITW is the kit only in kit mode).
+(deny file-read*
+  (subpath (string-append (param "ROOT") "/.sessions"))
+  (subpath (string-append (param "ROOT") "/work"))
+  (subpath (string-append (param "ROOT") "/brain")))
+(allow file-read*
+  (subpath (string-append (param "KITW") "/.sessions"))
+  (subpath (string-append (param "KITW") "/work"))
+  (subpath (string-append (param "KITW") "/brain")))
 ; Writes: only temp space, OpenCode's own data folders and (kit mode) the kit's brain, work and sessions.
 ; An allow list: anything else in the kit (CLAUDE.md, .claude/, node_modules, opencode.json) may run later unsandboxed.
 (deny file-write*)
@@ -105,6 +114,14 @@
 ; These start programs outside the sandbox (launchd, Finder/Terminal, Apple Events).
 (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
 (deny appleevent-send)
+; The same doors without those programs: LaunchServices opens apps unsandboxed, and the preferences daemon writes any app's settings.
+(deny lsopen)
+(deny user-preference-write)
+; Unix sockets lead to unsandboxed services (Docker, ssh-agent); only name resolution stays open.
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+; The Tor browser (CDP on 9222) belongs to a Tor session: an open-mode agent must not drive it.
+(deny network-outbound (remote ip "*:9222"))
 ; ego lite runs every ego-browser script in its own unsandboxed Node (full disk, shell), so the agent must not reach it:
 ; the Mach lookup is the wall (a copied binary still needs it); the exec deny fails fast instead of hanging.
 (deny mach-lookup (global-name-prefix "com.citrolabs."))

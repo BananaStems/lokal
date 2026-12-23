@@ -27,7 +27,6 @@ git -C "$SRC" ls-files -z | while IFS= read -r -d '' f; do
   mkdir -p "$T/$(dirname "$f")" && cp -pP "$SRC/$f" "$T/$f" || exit 1
 done || exit 1
 
-cat "$SRC/scripts/release/gitignore-extra" >> "$T/.gitignore"
 for f in install.sh README.md; do
   [ -f "$T/$f" ] || continue
   if sed "s|@REPO@|$REPO|g" "$T/$f" > "$T/$f.tmp"; then mv "$T/$f.tmp" "$T/$f"; else rm -f "$T/$f.tmp"; echo "rewrite of $f failed" >&2; exit 1; fi

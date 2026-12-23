@@ -74,7 +74,7 @@ def machine(run=subprocess.run, ego_app=EGO_APP):
     if os.path.isdir(ego_app):
         code, _ = _out(run, ["pgrep", "-f", "^" + ego_app + "/Contents/MacOS/ego lite"], T_LOCAL)
         ego = code == 0
-    gb = lambda n: round(n / 1e9, 1)
+    gb = lambda n: round(n / 2**30, 1)  # memory the way macOS counts it: a 36 GB Mac says 36
     return {"ram_used_gb": gb(used), "ram_total_gb": gb(int(mem) if mem.strip().isdigit() else 0),
             "gpu_limit_mb": int(gpu.strip() or 0) if gpu.strip().isdigit() else 0,
             "disk_free_gb": round(disk, 1), "ego": ego}

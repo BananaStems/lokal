@@ -17,9 +17,10 @@
 (allow file-read-data (subpath (param "SCRATCH")))
 ; Chrome's profile lock socket: its own fresh com.google.Chrome.* dir in the user temp folder (TMPDIR is ignored).
 (allow file-read-data file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/com\.google\.Chrome\.[^/]+(/|$)"))
-; Networking: localhost only, so page traffic can only leave through the local Tor port.
+; Networking: the local Tor port only. Not the rest of localhost: Chrome lets a page loaded through a proxy read
+; servers on this Mac, and the model server's paths hold the user's name.
 (deny network-outbound)
-(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:9050"))
 ; No launching programs outside the sandbox.
 (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
 (deny appleevent-send)
