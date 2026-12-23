@@ -194,6 +194,12 @@ if [ -z "${RESTART_MODEL:-}" ] && healthy; then
 else
   [ -z "$(pids model)" ] || { say "stopping the running model server"; stop_model; }
   h=$(holder 8080); [ -z "$h" ] || die "port 8080 is held by $h, which this launcher does not manage; quit it, then retry"
+  # The model is not part of the kit: after an update or a download that broke off it may be missing. The installer resumes.
+  if ! scripts/serve.sh --check; then
+    read -r -p "Download it now? About 31 GB. If it stops, open Lokal again to go on. [Y/n] " a || a=n
+    case "$a" in [nN]*) die "Lokal cannot start without the model" ;; esac
+    INSTALL_DIR="$ROOT" bash install.sh || die "the download did not finish; open Lokal again to go on"
+  fi
   say "starting the model (hidden)"
   mkdir -p "${MODEL_LOG%/*}"
   # In its own session (macOS has no setsid command), so closing this window, Ctrl-C or quitting Terminal cannot stop it.

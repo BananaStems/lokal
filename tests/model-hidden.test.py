@@ -1,6 +1,6 @@
 """The model server runs hidden: it outlives the launcher window and stops only on request. Usage: python3 tests/model-hidden.test.py
 Works on a copy of the scripts with another port and alias and a stand-in llama-server, so a real model is never touched."""
-import fcntl, os, pty, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time, urllib.request
+import fcntl, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time, urllib.request
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 T = os.path.realpath(tempfile.mkdtemp(prefix="lokal-model-"))
@@ -70,6 +70,14 @@ class Window:
         return os.waitpid(self.pid, 0)[1]
 
 
+def put_model():
+    """Stand-ins for the two model files, at the path serve.sh names."""
+    f = KIT + re.search(r'^MODEL="\$ROOT(.*)"', open(KIT + "/scripts/serve.sh").read(), re.M)[1]
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    for n in ("00001-of", "00002-of"):
+        open(f.replace("00001-of", n), "w").write("x")
+
+
 def model_ps(field):
     """One ps field of the stand-in model, or ''."""
     for line in subprocess.run(["ps", "-axo", f"{field}=,command="], capture_output=True, text=True).stdout.splitlines():
@@ -84,6 +92,7 @@ try:
     for f in ("start.sh", "serve.sh", "dash/status.py"):
         p = f"{KIT}/scripts/{f}"
         script(p, open(p).read().replace("8080", "18080").replace("alias qwen4-heretic", "alias lokal-selftest"))
+    put_model()
     script(KIT + "/scripts/agent.sh", f"#!/bin/bash\ntouch '{T}/session'\nexec sleep 600\n")  # stands in for the open session
     script(BIN + "/osascript", f"#!/bin/bash\necho \"$@\" >> '{T}/osascript'\n")
     script(T + "/server.py", "import http.server as h\nclass H(h.BaseHTTPRequestHandler):\n"
@@ -120,6 +129,19 @@ try:
     check(until(lambda: not healthy() and not model_ps("pid"), 15), "M then Enter stops the model")
     w.type(b"q")
     check(w.close() == 0, "the launcher still quits cleanly")
+
+    shutil.move(KIT + "/models", T + "/models"); os.remove(T + "/session")
+    script(KIT + "/install.sh", f"#!/bin/bash\necho \"$INSTALL_DIR\" > '{T}/installer'\nmv '{T}/models' \"$INSTALL_DIR/\"\n")
+    w = Window(START, "projects/demo")
+    asked = until(lambda: b"Download it now?" in w.out, 10)
+    w.type(b"n\n")
+    check(asked and w.close() != 0 and not os.path.exists(T + "/installer") and not healthy(), "with no model it asks first; no downloads nothing")
+    r = subprocess.run([START, "projects/demo"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    check(r.returncode != 0 and not os.path.exists(T + "/installer"), "nor does a start with nobody to answer")
+    w = Window(START, "projects/demo")
+    until(lambda: b"Download it now?" in w.out, 10); w.type(b"\n")
+    check(until(lambda: os.path.exists(T + "/session"), 25) and healthy() and open(T + "/installer").read().strip() == KIT, "yes runs the installer, then starts the model")
+    w.close(); subprocess.run([START, "--stop-model"], env=ENV)
 
     script(BIN + "/llama-server", "#!/bin/bash\necho 'error: stand-in could not load the model' >&2\nexit 1\n")
     t = time.time()

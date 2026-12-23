@@ -8,8 +8,8 @@ set -euo pipefail
 REPO=BananaStems/lokal
 RAW=https://raw.githubusercontent.com/BananaStems/lokal/stable
 
-MODEL_REPO=OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF
-MODEL_BASE=Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS
+MODEL_REPO=OS-Software/Swift-Qwen4-35B-A3B-Uncensored-Heretic-GGUF
+MODEL_BASE=Swift-Qwen4-35B-A3B-Uncensored-Heretic-UD-IQ4_XS
 MMPROJ=mmproj-Qwen4-35B-A3B-BF16.gguf   # lets the model read images
 
 dry() { [ "${INSTALL_DRYRUN:-0}" = 1 ]; }
@@ -61,7 +61,7 @@ check_hw() {
   if model_present || [ -n "$(model_source)" ]; then disk="model already on this Mac, no download room needed"   # a finished or clonable copy needs no more room
   else
     free=$(free_gb)
-    [ "$free" -ge 40 ] || { say "Lokal needs 40 GB of free disk space. This Mac has $free GB free." >&2; return 1; }
+    [ "$free" -ge 40 ] || { say "Lokal needs 40 GB of free disk space. This Mac has $free GB free." >&2; old_model >&2; return 1; }
     disk="$free GB free"
   fi
   say "  ok: Apple Silicon, macOS $os, $mem GB memory, $disk"
@@ -78,7 +78,9 @@ check_dir() {
   say "\"$INSTALL_DIR\" is not a Lokal kit. Move it, or set INSTALL_DIR to another folder." >&2; return 1
 }
 
-model_dir() { printf '%s/models/qwen4-heretic-v3' "$INSTALL_DIR"; }
+model_dir() { printf '%s/models/qwen4-swift-heretic' "$INSTALL_DIR"; }  # the same path as MODEL in scripts/serve.sh
+# old_model: kits installed before 23/12/2026 hold Heretic v3, which nothing uses any more.
+old_model() { local d=$INSTALL_DIR/models/qwen4-heretic-v3; [ ! -d "$d" ] || say "  The old model is no longer used. Delete \"$d\" to free about 31 GB."; }
 shards_in() { [ -s "$1/$MODEL_BASE-00001-of-00002.gguf" ] && [ -s "$1/$MODEL_BASE-00002-of-00002.gguf" ]; }
 model_present() { shards_in "$(model_dir)"; }
 # model_source: prints INSTALL_MODEL_FROM (a folder with the model already on this Mac), if both shards are there.
@@ -375,6 +377,8 @@ main() {
   fi
   if [ -s "$M/$MMPROJ" ]; then already "image reading"
   else run "$HF" download "$MODEL_REPO" "$MMPROJ" --local-dir "$M" || say "  image reading (0.9 GB) did not download; Lokal works without it. Run the same line again to retry."; fi
+
+  old_model
 
   step 9 "Time Machine"
   if [ -d "$INSTALL_DIR/models" ] && tmutil isexcluded "$INSTALL_DIR/models" 2>/dev/null | grep -q "\[Excluded\]"; then already "models/ excluded"
