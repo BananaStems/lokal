@@ -5,11 +5,10 @@ export type Mood = "idle" | "thinking" | "doing"
 export type Picture = { px: number[]; text: { x: number; y: number; ch: string; fg: number }[]; wait: number; tap?: boolean }
 
 const DIM = 0x005f00, FRAME = 0x008700, LOW = 0x00af5f, BODY = 0x00d75f, LIGHT = 0x87ff87, WHITE = 0xd7ffd7, PALE = 0xb0d8b0, AMBER = 0xffaf00, EARTH = 0x003800
-const INK: Record<string, number> = { r: DIM, d: FRAME, o: LOW, w: WHITE, a: AMBER, b: 0x7f5800, g: PALE }
+const INK: Record<string, number> = { r: DIM, d: FRAME, o: LOW, w: WHITE, a: AMBER, b: 0x7f5800, g: PALE, p: 0xd7305f, c: 0x2f9fbf, s: 0xcf9f6f, k: 0xa7afa7, x: 0 }
 const HEAD = [" mmmm ", "mmmmmm", "mmmmmm", "mmmmmm", " mmmm "]
 /** Bits that are more than a dot, by age, five pictures a second. */
 const FILMS: Record<string, string[][]> = {
-  heart: [["a"], ["a a", "aaa", " a "], [" a a ", "aaaaa", " aaa ", "  a  "]],
   puff: [["d"], ["dd", "dr"], [" d ", "drr", " r "], [" r ", "r r", " r "]],
   page: [["oo", "oo"], ["ooo"], ["oo", "oo"], ["o", "o", "o"], ["oo", "oo"], ["ooo"], ["oo", "oo"]],
 }
@@ -24,6 +23,17 @@ const CHALK = [
 ], TWO = ["xxx", "  x", "xxx", "x  ", "xxx"]
 const FINDS = [["gg   gg", "ggggggg", "gg   gg"], [" ooo ", "owooo", "ooooo", " ooo ", "  o  "], [" ggg ", "grgrg", "ggggg", " g g "], [" aa ", "awaa", "aaaa", " aa "], [" ooo ", " ooo ", " oooo", " ooooo", " ddddd"]]
 const BIRD = [" dddddddd ", " dwwddwwd ", " dwrddrwd ", " dddddddd ", "  aaaaaa  ", "   aaaa   ", "   abba   ", "    aa    "]
+/** The clips on his phone, 7 wide: the colour behind, which picture when, six a second, and the pictures. */
+const CLIPS: [number, string, ...string[]][] = [
+  [0x3f1658, "0121", "  sss s/  sss p/ ppppp /p ppp  /s ccc  /  c cc / kk   k", "  sss  /  sss  / ppppp /p ppp p/s ccc s/  c c  /  k k  ", "s sss  /p sss  / ppppp /  ppp p/  ccc s/ cc c  /k   kk "], // a dance
+  [0x00504f, "00000001", "a     a/aa   aa/aaaaaaa/axaaaxa/axaaaxa/aaapaaa/ akkka /  aaa  ", "a     a/aa   aa/aaaaaaa/aaaaaaa/abaaaba/aaapaaa/ akkka /  aaa  "], // a cat
+  [0x34343f, "012", "k      /       /  aaa  / accca /aaaaaaa/axaaaxa/ x   x / kk  kk", "k      /       /  aaa  / accca /aaaaaaa/axaaaxa/ x   x /kk  kk ", "k      /       /  aaa  / accca /aaaaaaa/axaaaxa/ x   x /k  kk  "], // a taxi
+  [0x58000f, "000111", " kkkkk /kkkkkkk/kxxkxxk/kxxkxxk/kkkxkkk/ kkkkk / kxkxk ", " kkkkk /kkkkkkk/kxxkxxk/kxxkxxk/kkkxkkk/ kkkkk /       / kxkxk "], // doom
+  [0x4f3a08, "01", " bbbbb /bbbbbbb/bsssssb/bxsssxb/ sssss / sxxxs /  sss  / ccccc ", " bbbbb /bbbbbbb/bsssssb/bxsssxb/ sssss / ssxss /  sss  / ccccc "], // somebody who knows better
+  [0x16164a, "01234", "   k   /       /   a   /       /       /   p   /       /xx xx x", "       /  c c  /       /  c c  /   p   /  p p  /   p   /xx xx x", "  c c  / c   c /       / c   c / pp pp /p     p/ pp pp /xx xx x", " c   c /c     c/       /c  a  c/p     p/       /p     p/xx xx x", "       /   a   /  aka  /   a   /       /       /   k   /xx xx x"], // fireworks
+  [0x083f22, "000111", "  aaa  / akaka /aaaaaaa/ooooooo/bbbbbbb/ppppppp/aaaaaaa/ aaaaa ", "  aaa  / akaka /aaaaaaa/       /ooooooo/bbbbbbb/ppppppp/aaaaaaa/ aaaaa "], // lunch
+  [0x003a58, "01", "     c /  aaa  /aaaaxa /aaaaaaa/a aaa  /  c    /       /o  o  o", "  c    /  aaa  /a aaxa /aaaaaaa/aaaaa  /     c /       / oo  oo"], // a fish
+], CAT = 1, DOOM = 3
 const GAME = "RRRRRRRDDDLLLLDLLLUUUU" // the way round its screen
 const SPEED = 23 // pixels a second at most, so never over 2 in a step of 80 ms
 const LONG = 9 // the body, from the neck under the head to the tip of the tail
@@ -75,7 +85,7 @@ export function createWorm(random: () => number = Math.random) {
   let since = 9, swing = [0, 0], sway = [0, 0], wag = 4, dart = 2, glance = 5, fond = false, fright = 0, itch = 12, habit = "", q = 0, visit = 60 + 60 * random(), rare = 300 + 300 * random() // since: seconds since he last changed his mind
   const last: Record<string, string> = { idle: "sleep" }, bags: Record<string, string[]> = {}
   // What his things are doing
-  let page = 1, turn = 2, leaf = 0, belt = 0, pace = 0, legs = 0, held = false, bar = 13, rod = 13, rep = 0, up = 0, line = 0, col = 0, feed = 0, flick = 1, dream = 0, rolled = false, leap = 0, chalk = 0, doodle = 0, marks: { x: number; y: number; k: number; on: boolean }[] = []
+  let page = 1, turn = 2, leaf = 0, belt = 0, pace = 0, legs = 0, held = false, bar = 13, rod = 13, rep = 0, up = 0, line = 0, col = 0, flick = 1, slide = 0, clip = 0, coming = 1, age = 0, dream = 0, rolled = false, leap = 0, chalk = 0, doodle = 0, marks: { x: number; y: number; k: number; on: boolean }[] = []
   let track: Point[] = [], spot: Point = [0, 0], aim = 0, leg = 0, way: Point[] = [], soil: number[] = [], find = 0, found = 0, sunk = H // sunk: from this row down he is out of sight
 
   /** Out of a shuffled bag, so nothing comes twice before the others have had their turn. */
@@ -341,36 +351,38 @@ export function createWorm(random: () => number = Math.random) {
       },
     },
     phone: {
-      mood: "idle", x: 15, hand: true, gags: { laugh: 2.6, heart: 3, nod: 4, shock: 2.4, bonk: 5, empty: 4.6 }, wild: { hyper: 4 },
+      mood: "idle", x: 6, hand: true, gags: { like: 3.2, laugh: 3.4, shock: 3.4, nod: 4.4, empty: 4.6 }, wild: { hyper: 4 },
       live(dt) {
-        const l = during("laugh"), n = during("nod"), s = during("shock"), h = during("hyper"), k = during("bonk"), e = during("empty")
-        if (busy && !n && !l && !s && !k && !e && (flick -= dt * rate) < 0) flick = 0.9 + 1.2 * random()
-        const swipe = busy && (h || (flick < 0.35 && !n && !l && !s && !k && !e)) ? 1 : 0
-        feed += dt * swipe * (h ? 20 : 13)
-        const jig = l ? 0.9 * sin(time * 26) * span(l, 0, 1) : 0, sink = 2 * span(n, 0.15, 0.7, 0.4)
-        stand(15, 11 - (l ? max(0, jig) : 0) - span(s, 0.05, 0.6), [11, 14], [9.5, 13.5], [8.5, 10 + sink - 0.8 * swipe + 0.4 * jig])
-        if (k) { const over = ease(k * 5) * ease((0.86 - k) * 8), fall = ease((k - 0.44) * 14); stand(15, 11, [12, 14], [11 - 0.5 * over, 14 - 4 * over], [8.5 + 8.5 * over, 10 - over + 5.6 * fall * over]) } // over his face, until he nods off
-        if (e) { const j = 1.3 * sin(time * 24) * span(e, 0.45, 0.78, 0.06); stand(15, 11, [11, 14], [9.5, 13.5], [8.5 + 0.4 * j, 10 + j]) }
-        face.look = 1; face.down = n > 0.3 && n < 0.72 ? 3 : 1
-        if (k) { face.look = 2; face.lid = k < 0.45 ? ease((k - 0.2) * 5) : k < 0.7 ? 1 : 0; face.eyes = span(k, 0.74, 0.98, 0.04); if (k > 0.7) face.down = 2 }
-        if (e) { face.down = 2; face.mouth = span(e, 0.1, 0.45); face.lid = span(e, 0.45, 0.78, 0.04); face.smile = span(e, 0.82, 1, 0.05) }
-        if (l) { face.lid = 1; face.mouth = 0.5 + 0.5 * sin(time * 26); face.down = 2 }
-        if (n) { face.lid = n < 0.72 ? ease(n * 2.4) : 0; face.eyes = span(n, 0.74, 0.97, 0.04); if (n > 0.72) face.down = 2 }
-        if (s) { face.eyes = span(s, 0.05, 0.9, 0.05); face.mouth = face.eyes; face.down = 2 }
-        if ((h || (during("heart") && during("heart") < 0.5)) && !bits.some((b) => b.ch && b.t < (h ? 1 : 9))) bit(14, 7, (h ? 3 : 1) + random(), h ? -3.5 : -2.2, h ? 1.8 : 2.4, 0, 0, "heart")
+        const d = during("like"), l = during("laugh"), s = during("shock"), n = during("nod"), e = during("empty"), h = during("hyper")
+        if (play && !g) { const want = l ? CAT : s ? DOOM : clip; flick = want === clip ? 0.6 : 0; if (!flick && !slide) coming = want } // what makes him laugh or gasp comes with a swipe
+        if (busy && (!play || h || flick <= 0) && (flick -= dt * rate) < -0.9) flick = h || (!play && random() < 0.3) ? 0 : 0.7 + 0.9 * random() // bored, he swipes on at once
+        // flick: the seconds he still watches. Below 0 he swipes: onto the screen, up it with the clip, then off and down again while the clip slides on.
+        const u = busy ? max(0, -flick) : 0, on = ease(u / 0.12), off = ease((u - 0.48) / 0.36), rise = ease((u - 0.1) / 0.36) - off
+        stand(6, 8, [9, 14], [12.5, 14], [16 + 2 * (on - off) - 1.5 * sin(PI * off), 11.5 - 6.5 * rise])
+        if (busy && (h || slide || (u > 0.1 && u < 0.48))) slide = !h && u > 0.1 && u < 0.48 ? max(slide, 11.5 - at[19]) : slide + 26 * dt
+        if (slide >= 13) { slide = age = 0; clip = coming; coming = +pick("clip", Object.keys(CLIPS)) }
+        age += dt
+        face.look = 2; face.down = u > 0 && u < 0.3 ? 2 : 1
+        if (d) { const k = ease(d * 7) * ease((0.6 - d) * 7), hop = max(span(d, 0.2, 0.29, 0.045), span(d, 0.33, 0.42, 0.045)); stand(6, 8, [9, 14], [12.5, 14], [16 + 3 * k - hop, 11.5 - 3 * k - 2 * hop]); face.smile = span(d, 0.45, 1) }
+        if (l > 0.3) { const k = span(l, 0.3, 1), j = 0.9 * sin(time * 26) * k; stand(6, 8 - max(0, j), [9, 14], [12.5, 14], [16, 11.5 + j]); face.lid = 1; face.mouth = 0.5 + 0.5 * sin(time * 26); face.down = 2 }
+        if (s > 0.3) { const k = span(s, 0.3, 0.92, 0.06); stand(6 - 2 * k, 8 - k, [8, 14], [12, 14], [16 - 2 * k, 11.5 + 1.5 * k]); face.eyes = face.mouth = k; face.down = 2 }
+        if (n) { const k = span(n, 0.12, 0.72, 0.3); stand(6, 8 + 2.4 * k, [9, 14], [12.5, 14], [16 - k, 11.5 + 2 * k]); face.lid = n < 0.72 ? ease(n * 2.4) : 0; face.eyes = span(n, 0.74, 0.97, 0.04) }
+        if (e) { const j = abs(sin(time * 9)) * span(e, 0.34, 0.72, 0.06); stand(6, 8, [9, 14], [12.5, 14], [16 + 2.5 * j, 11.5 - 2 * j]); face.mouth = span(e, 0.1, 0.34); face.lid = span(e, 0.4, 0.7, 0.04) * 0.5; face.smile = span(e, 0.82, 1, 0.05) }
       },
       draw(p) {
-        him()
-        const flat = span(reached("empty"), 0.08, 0.8, 0.07) * shown("empty"), h = round(9 * (p + ease(p)) / 2), x = round(shape[18]) - 2, y = round(shape[19]) - h
-        if (!h) return
-        block(x, y, 6, h, FRAME); block(x + 1, y + 1, 4, h - 2, 0)
-        for (let j = 0; j < h - 2; j++) {
-          const n = floor(feed) + j, r = n % 7
-          for (let i = 0; i < 4; i++) if (r === 0 ? i !== 3 : r < 4 || (r === 5 && i < 3)) dot(x + 1 + i, y + 1 + j, r === 0 ? (i ? FRAME : LOW) : r < 4 && dice(floor(n / 7) * 31 + r * 4 + i) > 0.5 ? LOW : DIM, 1 - flat)
+        const y = 16 - round(15 * (p + ease(p)) / 2), flat = span(reached("empty"), 0.06, 0.8, 0.13) * shown("empty"), d = reached("like")
+        block(16, y, 10, 15, FRAME); block(17, y + 1, 8, 13, 0)
+        for (let j = 0; j < 12; j++) {
+          const v = j + floor(slide), [back, order, ...shots] = CLIPS[v < 13 ? clip : coming], rows = shots[+order[busy ? floor(time * 6) % order.length : 0]].split("/"), row = rows[v % 13 - 5 + (rows.length >> 1)]
+          if (v !== 12) for (let i = 0; i < 8; i++) dot(17 + i, y + 1 + j, INK[row?.[i] ?? " "] ?? back, 1 - flat) // a black line between two clips
         }
-        if (flat && h > 7) { block(x + 2, y + 2, 2, 4, DIM, flat); dot(x + 2, y + 5, AMBER, flat * (sin(time * 9) > 0 ? 1 : 0.2)); dot(x + 3, y + 5, AMBER, flat * (sin(time * 9) > 0 ? 1 : 0.2)) }
-        stars(span(reached("bonk"), 0.47, 0.8, 0.05) * shown("bonk"))
-        say("!", 18, 6, max(span(reached("nod"), 0.74, 1, 0.1) * shown("nod"), span(reached("shock"), 0.03, 1, 0.17) * shown("shock")))
+        dot(24, y + 6, INK.p, 1 - flat); dot(24, y + 8, INK.k, 1 - flat); dot(24, y + 10, INK.k, 1 - flat) // like, comment, share
+        block(17, y + 11, 3, 1, INK.k, 1 - flat); block(17, y + 12, 5, 1, INK.k, 0.6 * (1 - flat))
+        for (let i = 0; i < 8; i++) dot(17 + i, y + 13, i < age * 3 % 8 ? INK.k : DIM, 1 - flat)
+        if (flat) art(19, y + 4, [" kk ", "kkkk", "k  k", "k  k", "kppk", "kkkk"], flat)
+        him()
+        if (d > 0.4) { const k = shown("like") * (1 - ease((d - 0.75) * 5)), rows = [["p"], ["p p", "ppp", " p "], [" p p ", "ppppp", "ppppp", " ppp ", "  p  "]][min(2, floor((d - 0.4) * 24))]; art(21 - (rows[0].length >> 1), 7 - (rows.length >> 1) - 9 * ease((d - 0.55) * 2.4), rows, k) }
+        say("!", 8, 3, max(span(reached("nod"), 0.74, 1, 0.1) * shown("nod"), span(reached("shock"), 0.32, 0.95, 0.1) * shown("shock")))
       },
     },
     // The box fills with earth: he tunnels through it and brings something up.
@@ -722,7 +734,7 @@ export function createWorm(random: () => number = Math.random) {
     if (visit < 0 && now === "visit") visit = (sick ? 50 : 110) + 80 * random()
     if (next) {
       if (!play) set = max(0, set - dt / (acts[now].props ? 1.2 : 0.7))
-      if (!set && !seen) { now = next; next = ""; t = 0; until = 21 + 19 * random(); blend = 0; held = away = false; bar = 13; foot.x = at[0]; foot.u = 1; foot.go = 0; walk = acts[now].x !== undefined; if (!walk) foot.side = foot.x < 7 ? 1 : foot.x > 14 ? -1 : foot.side; page = 1; pace = 0; up = 0; leap = 0; chalk = 0; marks = []; leg = -1; found = 0; sunk = H; soil = Array(W * H).fill(1) }
+      if (!set && !seen) { now = next; next = ""; t = 0; until = 21 + 19 * random(); blend = 0; held = away = false; bar = 13; foot.x = at[0]; foot.u = 1; foot.go = 0; walk = acts[now].x !== undefined; if (!walk) foot.side = foot.x < 7 ? 1 : foot.x > 14 ? -1 : foot.side; page = 1; pace = 0; up = 0; leap = 0; chalk = 0; marks = []; leg = -1; found = 0; sunk = H; soil = Array(W * H).fill(1); flick = 1; slide = 0 }
     } else if (!walk) { t += acts[now].x === undefined ? dt : long; if (acts[now].x !== undefined || acts[now].props) set = min(1, set + dt / (now === "lens" ? 1.1 : 0.7)) }
     busy = !next && !walk && set === 1
 
@@ -794,7 +806,7 @@ export function createWorm(random: () => number = Math.random) {
         else dot(b.x, b.y, b.ink, k)
       }
       behind = false
-      return { px, text, wait: now === "sleep" && busy && (gag === "dream" ? seen === (play ? 1 : 0) : !play && !seen) && !high && blend === 1 && abs(swing[1]) + abs(sway[1]) < 0.3 ? 220 : kind === "idle" && busy && !play && !seen && !high && blend === 1 ? 130 : 70, tap }
+      return { px, text, wait: now === "sleep" && busy && (gag === "dream" ? seen === (play ? 1 : 0) : !play && !seen) && !high && blend === 1 && abs(swing[1]) + abs(sway[1]) < 0.3 ? 220 : kind === "idle" && busy && !play && !seen && !high && blend === 1 && flick > 0 && !slide ? 130 : 70, tap }
     },
   }
 }

@@ -4,7 +4,7 @@ import { createWorm, H, W, type Mood, type Picture } from "../scripts/opencode/p
 const DIM = 0x005f00, FRAME = 0x008700, LOW = 0x00af5f, BODY = 0x00d75f, LIGHT = 0x87ff87, WHITE = 0xd7ffd7, AMBER = 0xffaf00
 const EARTH = 0x003800, PALE = 0xb0d8b0
 const MOOD: Record<string, Mood> = { read: "thinking", board: "thinking", lens: "thinking", run: "doing", lift: "doing", type: "doing", bounce: "doing", dig: "doing", sleep: "idle", apple: "idle", bat: "idle", phone: "idle" }
-const HIM = 7, PROP = 14 // pixels that may be new between two pictures; see `news`
+const HIM = 7, PROP = 14 // pixels that may be new between two pictures; see `news`. A clip that is swiped in on his phone may show more, inside the screen only
 
 export const seeded = (a: number) => () => {
   a = (a + 0x6d2b79f5) | 0
@@ -28,7 +28,7 @@ export function what({ px }: Picture) {
   if (is(2, 15, 22, 1, FRAME, DIM) && is(23, 14, 1, 1, FRAME) && is(22, 7, 1, 4, FRAME)) return "run"
   if (is(5, 15, 16, 1, FRAME) && is(5, 10, 1, 5, FRAME)) return "read"
   for (const x of [12, 13]) if (is(x, 3, 12, 1, FRAME) && is(x, 11, 12, 1, FRAME)) return "type"
-  for (let y = 0; y < 7; y++) for (let x = 5; x < 10; x++) if (is(x, y, 1, 7, FRAME) && is(x + 5, y, 1, 7, FRAME) && is(x, y + 6, 6, 1, FRAME)) return "phone"
+  if (is(16, 1, 10, 1, FRAME) && is(25, 2, 1, 14, FRAME)) return "phone"
   for (let y = 0; y < 12; y++) for (let x = 4; x < 7; x++) if (is(x, y, 2, 5, FRAME) && is(x - 1, y + 1, 1, 3, DIM)) return "lift"
   for (let y = 6; y < 12; y++) for (let x = 5; x < 17; x++) if (is(x, y, 5, 1, FRAME) && is(x + 2, y + 1, 1, 1, BODY, LIGHT) && is(x + 1, y - 1, 3, 1, FRAME) && !is(x, y - 1, 1, 1, FRAME) && !is(x + 4, y - 1, 1, 1, FRAME)) return "sleep"
   return ""
@@ -36,10 +36,17 @@ export function what({ px }: Picture) {
 
 /** The early bird, or a hook on a line from the ceiling. */
 export function rare({ px }: Picture) {
-  if (px.filter((c) => c === AMBER).length > 12 && px.some((c, i) => c === FRAME && px.slice(i, i + 8).every((c) => c === FRAME) && px[i + W + 1] !== FRAME)) return "bird"
+  if (px.filter((c) => c === AMBER).length > 12 && px.some((c, i) => c === FRAME && px[i - 1] !== FRAME && px[i + 8] !== FRAME && px.slice(i, i + 8).every((c) => c === FRAME) && px[i + W + 1] !== FRAME)) return "bird"
   for (let x = 1; x < W - 1; x++) if ([0, 1, 2, 3, 4].every((y) => px[y * W + x] === DIM && !px[y * W + x - 1] && !px[y * W + x + 1])) return "hook"
   return ""
 }
+
+/** The black line between the clip he swipes away and the next: its row on the phone's screen, 0 without one. */
+export function seam(p: Picture) {
+  const rows = what(p) === "phone" ? Array.from({ length: 12 }, (_, i) => i + 2).filter((y) => !p.px[y * W + 22] && !p.px[y * W + 23]) : []
+  return rows.length === 1 ? rows[0] : 0
+}
+const screenOff = (px: number[]) => px.map((c, i) => (i % W > 16 && i % W < 25 && i >= 2 * W && i < 14 * W ? 0 : c))
 
 const rgb = (c: number) => [c >> 16, (c >> 8) & 255, c & 255]
 const apart = (a: number, b: number) => Math.max(Math.abs((a >> 16) - (b >> 16)), Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)), Math.abs((a & 255) - (b & 255)))
@@ -167,7 +174,8 @@ if (import.meta.main) {
       rule(px.filter((c) => skin(c) || wideEye(c)).length < 66, "he is no bigger than 65 pixels in all", where)
       rule(whole(px) || px.filter(skin).length < 40, "he stays in one piece, but for half of him under the floor", where)
       if (was) {
-        const j = jumps(was.px, px)
+        const cut = [seam(was), seam(p)], swiped = cut[0] || cut[1], j = swiped ? { him: jumps(was.px, px).him, prop: jumps(screenOff(was.px), screenOff(px)).prop } : jumps(was.px, px)
+        rule(!cut[0] || !cut[1] || (cut[0] >= cut[1] && cut[0] - cut[1] < 4), "a clip on his phone only moves up, 3 pixels at a time", where)
         most.him = Math.max(most.him, j.him); most.prop = Math.max(most.prop, j.prop)
         rule(j.him <= HIM, "he never jumps", () => `${where()}, ${j.him} pixels`)
         rule(j.prop <= PROP, "nothing pops in or out", () => `${where()}, ${j.prop} pixels`)
@@ -212,6 +220,19 @@ if (import.meta.main) {
   const nights = seeds.slice(0, 3).map((seed) => { const w = createWorm(seeded(seed)), out: [string, number][] = []; for (let time = 0, ms = 0; time < 5400; time += ms / 1000) { const p = w.step(ms, "idle", false), n = rare(p); if (n && time - (out.at(-1)?.[1] ?? -99) > 20) out.push([n, time]); else if (n) out.at(-1)![1] = time; ms = p.wait } return out })
   check(nights.every((n) => n.length > 3 && n.every(([, time], i) => !i || time - n[i - 1][1] > 590) && new Set(n.map(([a]) => a)).size === 2), "a surprise at most every ten minutes", nights.map((n) => n.map(([a, t]) => `${a} ${Math.round(t)}`)))
 
+  // The phone: his tail swipes
+  const back: Record<number, number> = {}, tip = (px: number[]) => px.findIndex((c, i) => i % W > 16 && skin(c)) // the highest of him on the screen
+  let clips = 0, up = 0, along = 0
+  for (const seed of seeds) film(seed, 900, script([9, "idle"])).forEach((s, i, all) => {
+    if (s.name !== "phone" || !i) return
+    const was = all[i - 1], [a, b] = [seam(was), seam(s)], [from, to] = [tip(was.px), tip(s.px)].map((p) => (p < 0 ? 0 : Math.floor(p / W)))
+    back[s.px[3 * W + 24]] = (back[s.px[3 * W + 24]] ?? 0) + 1
+    if (!a && b) clips++
+    if (a && b && to && from > to) { up++; if (a > b) along++ }
+  })
+  const kinds = Object.entries(back).filter(([c, n]) => +c && n > 99).length
+  check(clips > 200 && up > 2 * clips && along > 0.95 * up && kinds > 7, `on his phone a clip goes up with the tip of his tail: ${clips} swipes, ${along} of ${up} steps together, ${kinds} kinds of clip`)
+
   // Wired
   const wild = seeds.map((seed) => {
     const all = film(seed, 90, script([15, (["idle", "thinking", "doing"] as const)[seed % 3]], [40, (["idle", "thinking", "doing"] as const)[seed % 3], true], [35, (["idle", "thinking", "doing"] as const)[seed % 3]]))
@@ -238,7 +259,7 @@ if (import.meta.main) {
   for (let i = 0; i < 20000; i++) {
     const ms = [0, 0.4, 16, 80, 300, 5000, 3.6e6, 1e12][Math.floor(8 * dice())], t0 = performance.now(), p = w.step(ms, ...state(i / 5))
     slow = Math.max(slow, performance.now() - t0)
-    if (!p.px.every((c) => Number.isInteger(c) && c >= 0) || !whole(p.px)) odd.push(`broken picture after ${ms} ms`)
+    if (!p.px.every((c) => Number.isInteger(c) && c >= 0) || !(whole(p.px) || p.px.filter(skin).length < 40)) odd.push(`broken picture after ${ms} ms`)
     if (jumps(was.px, p.px).him > HIM) odd.push(`a jump after ${ms} ms`)
     if (!ms && JSON.stringify([p.px, p.text]) !== JSON.stringify([was.px, was.text])) odd.push("another picture after 0 ms")
     was = p
