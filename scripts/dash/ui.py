@@ -71,14 +71,15 @@ def centred(win):
 
 
 def pixels(win, y, x, rows):
-    """Draw pixel art, two pixel rows to a line of text. The lower half block: Terminal's own font leaves a gap above the upper one."""
+    """Draw pixel art, two pixel rows to a line of text. The lower half block: Terminal's own font leaves a gap above the upper one.
+    Under the lower one it leaves a thin line, which the underline fills."""
     if not curses.has_colors():
         return
     for j in range(0, len(rows), 2):
         low = rows[j + 1] if j + 1 < len(rows) else " " * len(rows[j])
         for i, (a, b) in enumerate(zip(rows[j], low)):
             if a + b != "  ":
-                put(win, y + j // 2, x + i, "▄", C(PIXEL[b], PIXEL[a]))
+                put(win, y + j // 2, x + i, "▄", C(PIXEL[b], PIXEL[a]) | curses.A_UNDERLINE)
 
 
 def block(bg):

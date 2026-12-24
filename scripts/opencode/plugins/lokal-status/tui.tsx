@@ -1,16 +1,18 @@
 /** @jsxImportSource @opentui/solid */
-// Lokal's part of the OpenCode screen: the way back to the launcher, and the sidebar's worm, goal and status.
+// Lokal's part of the OpenCode screen: the way back to the launcher, and the sidebar's worm, goal, context and status.
 // Runs inside the agent's sandbox. Run tests/opencode-panels.test.py after an OpenCode update.
 import { Plugin } from "@opencode/plugin/tui"
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { frame } from "./worm"
 
 // Set by agent.sh. Do not ask port 9050 instead: Tor answers there in open mode too.
 const tor = !!process.env.ALL_PROXY, perf = process.env.AGENT_PERF === "1"
 const MODEL = "http://127.0.0.1:8080"
 // The launcher's colours (scripts/dash/ui.py). The panels paint their own black, so a light theme reads the same.
-const G = { bk: "#000000", frame: "#008700", lo: "#00af5f", mid: "#00d75f", hi: "#87ff87", amber: "#ffaf00" }
+const G = { bk: "#000000", dim: "#005f00", frame: "#008700", lo: "#00af5f", mid: "#00d75f", hi: "#87ff87", amber: "#ffaf00" }
 const PIXEL = { " ": G.bk, k: G.bk, d: G.frame, m: G.mid, l: G.hi }
+const NO_GOAL = "None yet. Tell the AI your goal and ask it to save it."
 
 const sh = (...cmd) => new Response(Bun.spawn(cmd, { stderr: "ignore" }).stdout).text()
 const get = (path) => fetch(MODEL + path, { signal: AbortSignal.timeout(2500) }).then((r) => r.text())
@@ -23,11 +25,17 @@ async function memory() {
   return [used, Number(size)].map((b) => Math.round(b / 2 ** 30))
 }
 
-/** Text under "## Goal" in the project's brain, on one line. */
+/** Text under "## Goal" in the project's brain. */
 async function readGoal() {
   const md = await Bun.file(process.cwd() + "/brain/INDEX.md").text().catch(() => "")
   const part = `\n${md}`.split("\n## Goal")[1]?.split("\n## ")[0] ?? ""
-  return part.split("\n").map((l) => l.replace(/^\s*- /, "").trim()).filter(Boolean).join(" ").replace(/\p{Cc}/gu, "").slice(0, 160)
+  return part.split("\n").map((l) => l.replace(/^\s*- |\p{Cc}/gu, "").trim()).filter(Boolean).join("\n")
+}
+
+/** The first sentence, at most 100 characters: the sidebar's goal. The pop-up shows all of it. */
+function short(text) {
+  const [first] = new Intl.Segmenter("en", { granularity: "sentence" }).segment(text), s = first?.segment.trim() ?? ""
+  return s.length > 100 ? s.slice(0, 99).replace(/\s+\S*$/, "") + "…" : s
 }
 
 export default Plugin.define({
@@ -65,16 +73,17 @@ export default Plugin.define({
       return part && part.type !== "reasoning" ? "doing" : "thinking" // a tool or the answer; else reading and reasoning
     }
 
-    /** Two pixel rows as one line of lower half blocks (as pixels() in ui.py), equal neighbours joined. */
+    /** Two pixel rows as one line of underlined lower half blocks (as pixels() in ui.py), equal neighbours joined. */
     const cells = (hi, lo) => [...hi].reduce((out, c, i) => {
       const last = out.at(-1), bg = PIXEL[c], fg = PIXEL[lo[i]]
       if (c === "z") out.push({ bg: G.bk, fg: G.lo, text: "z" })
       else if (last && last.text !== "z" && last.bg === bg && last.fg === fg) last.text += "▄"
-      else out.push({ bg, fg, text: "▄" })
+      else out.push({ bg, fg, text: "▄", underline: true })
       return out
     }, [])
 
-    const Panel = (p) => <box border borderStyle="double" borderColor={G.frame} title={` ${p.title} `} titleColor={G.hi} paddingLeft={p.pad ?? 1}>{p.children}</box>
+    const Panel = (p) => <box border borderStyle="double" borderColor={G.frame} title={` ${p.title} `} titleColor={G.hi} paddingLeft={p.pad ?? 1}
+      bottomTitle={p.more} bottomTitleAlignment="right" onMouseUp={p.onClick}>{p.children}</box>
     const Row = (p) => <box flexDirection="row"><text width={13} fg={G.lo}>{p.name}</text><text wrapMode="none" fg={p.fg ?? G.hi}>{p.value}</text></box>
     const Switch = (p) => <Row name={p.name} value={p.on ? "ON" : "OFF"} fg={p.on ? G.hi : G.lo} />
 
@@ -86,14 +95,51 @@ export default Plugin.define({
       onCleanup(() => clearTimeout(next)) // so it costs nothing while the sidebar is hidden
       const lines = () => { const f = frame(mode(p.id), t()); return [0, 2, 4].map((y) => cells(f[y], f[y + 1])) }
       return <Panel title={mode(p.id).toUpperCase()} pad={0}>
-        <For each={lines()}>{(l) => <text wrapMode="none"><For each={l}>{(c) => <span style={{ fg: c.fg, bg: c.bg }}>{c.text}</span>}</For></text>}</For>
+        <For each={lines()}>{(l) => <text wrapMode="none"><For each={l}>{(c) => <span style={c}>{c.text}</span>}</For></text>}</For>
       </Panel>
     }
+
+    /** The chat's size, counted as OpenCode does: its last reply since the latest summary, and none that was undone. */
+    const used = (id) => {
+      const chat = ctx.data.session.get(id), all = ctx.data.session.message.list(id), undone = all.findIndex((m) => m.id === chat?.revert?.messageID)
+      const now = undone < 0 ? all : all.slice(0, undone), m = now.findLast((m) => (m.type === "assistant" && m.tokens) || (m.type === "compaction" && m.status === "completed"))
+      const max = ctx.data.location.model.list(chat?.location)?.find((x) => x.providerID === m?.model?.providerID && x.id === m.model.id)?.limit.context
+      if (m?.type !== "assistant" || !max) return
+      const t = m.tokens, n = t.input + t.output + t.reasoning + t.cache.read + t.cache.write
+      if (n > 0) return { n, max, percent: Math.round((n / max) * 100) }
+    }
+    const Context = (p) => {
+      const now = createMemo(() => used(p.id))
+      return <Panel title="CONTEXT">
+        <box height={1} marginRight={1} backgroundColor={G.dim}><box height={1} width={`${Math.min(100, now()?.percent ?? 0)}%`} backgroundColor={G.mid} /></box>
+        <text wrapMode="none" fg={now() ? G.hi : G.lo}>{now() ? `${now().n.toLocaleString("en")} of ${now().max.toLocaleString("en")} tokens (${now().percent}%)` : "Counted after the next reply"}</text>
+      </Panel>
+    }
+
+    /** Behind a click on the goal: all of it, and the chat's latest summary. In OpenCode's own colours, as it is there to be read. */
+    const Summary = (p) => {
+      const size = useTerminalDimensions(), c = ctx.theme.text
+      const when = p.last ? `, ${new Date(p.last.time.created).toLocaleString("en-AU", { dateStyle: "short", timeStyle: "short" })}` : ""
+      const lines = () => `${goal() || NO_GOAL}\n\n# Latest summary of this chat${when}\n\n${p.last?.summary.trim() ?? "None yet. One is written when the context is nearly full, or with /compact."}`.split("\n")
+      return <box paddingLeft={3} paddingRight={3} paddingBottom={1} gap={1}>
+        <box flexDirection="row" justifyContent="space-between"><text fg={c.base}><b>Goal and summary</b></text><text fg={c.muted}>{"↑↓ scroll   esc close"}</text></box>
+        <scrollbox focused maxHeight={Math.max(8, Math.floor(size().height * 0.6))} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
+          <For each={lines()}>{(l) => <text wrapMode="word" fg={c.base}>{/^#+ /.test(l) ? <b>{l.replace(/^#+ /, "")}</b> : l || " "}</text>}</For>
+        </scrollbox>
+      </box>
+    }
+    // Asked of the server: the screen holds only the newest messages of a long chat.
+    const openSummary = (sessionID) => ctx.client.message.list({ sessionID, type: "compaction", order: "desc", limit: 20 }).then((r) => {
+      const last = r.data.find((m) => m.status === "completed" && m.summary.trim())
+      ctx.ui.dialog.show(() => <Summary last={last} />)
+      ctx.ui.dialog.set({ size: "large", centered: true })
+    }).catch((e) => ctx.ui.toast.show({ variant: "error", title: "The summary did not load", message: String(e?.message ?? e) }))
 
     ctx.ui.slot({ append: "sidebar.content", render: (at) => <box backgroundColor={G.bk}>
       <box backgroundColor={asked() ? G.amber : G.mid} onMouseUp={leave}><text wrapMode="none" fg={G.bk}><b>{asked() ? " ◄ STOP THE REPLY? PRESS AGAIN" : " ◄ PROJECTS"}</b></text></box>
       <Worm id={at.sessionID} />
-      <Panel title="GOAL"><text wrapMode="word" fg={goal() ? G.hi : G.lo}>{goal() || "None yet. Tell the AI your goal and ask it to save it."}</text></Panel>
+      <Panel title="GOAL" more=" ► SUMMARY " onClick={() => openSummary(at.sessionID)}><text wrapMode="word" fg={goal() ? G.hi : G.lo}>{short(goal()) || NO_GOAL}</text></Panel>
+      <Context id={at.sessionID} />
       <Panel title="STATUS">
         <Switch name="Tor" on={tor} />
         <Switch name="Performance" on={perf} />
