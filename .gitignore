@@ -9,3 +9,4 @@ work/
 local.env
 scripts/**/service.json
 __pycache__/
+skills/offensive-*/

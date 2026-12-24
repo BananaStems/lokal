@@ -148,6 +148,8 @@ try:
     r = subprocess.run([START, "projects/demo"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     check(r.returncode != 0 and "stand-in could not load the model" in r.stderr, "a failed start shows the reason from the log")
     check(time.time() - t < 8, "and does so quickly")
+    subprocess.run([START, "projects/demo"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    check("could not load" in open(T + "/home/Library/Logs/Lokal/model.previous.log").read(), "the log before it is kept")
 finally:
     if (p := model_ps("pid")):
         os.kill(int(p), signal.SIGKILL)

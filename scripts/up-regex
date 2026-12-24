@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prints a Seatbelt regex matching every parent folder of $1 (not $1 itself, not /), for agent.sb's UP param.
-# E.g. /Users/me/Desktop/Lokal -> ^/Users(/me(/Desktop)?)?$ . Path lookups need these; their contents stay hidden.
+# and a package.json in any of them. E.g. /Users/me/Desktop/Lokal -> ^/Users(/me(/Desktop)?)?(/package\.json)?$
+# Path lookups need these, and OpenCode refuses a plugin when it may not stat such a file; their contents stay hidden.
 d=$(dirname "$1"); re=""; close=""
 [ "$d" = / ] && { echo '^$'; exit 0; }   # matches no path
 IFS=/ read -ra parts <<<"${d#/}"
@@ -8,4 +9,4 @@ for i in "${!parts[@]}"; do
   c=$(printf '%s' "${parts[$i]}" | sed 's/[][\.*^$(){}+?|]/\\&/g')
   if [ "$i" = 0 ]; then re="/$c"; else re="$re(/$c"; close="$close)?"; fi
 done
-echo "^$re$close\$"
+echo "^$re$close(/package\\.json)?\$"

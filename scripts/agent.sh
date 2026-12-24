@@ -84,6 +84,7 @@ fi
 
 PROFILE="$ROOT/scripts/agent.sb"; PROFILE_ARGS=()
 export OPENCODE_DISABLE_MODELS_FETCH=1   # else every start contacts OpenCode's maker for a model list the kit never uses
+export OPENCODE_DISABLE_AUTOUPDATE=1   # Homebrew updates it, through the installer; the sandbox would refuse anyway
 export NODE_PATH="$ROOT/node_modules"   # puppeteer-core for the headless browser, in both modes
 export PIP_CACHE_DIR="${SCRATCH%/tmp}/cache/pip"   # pip ignores XDG on macOS; ~/Library/Caches is outside the sandbox
 if [ "$TOR" = 1 ]; then

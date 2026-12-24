@@ -1,7 +1,8 @@
 """Dashboard state and hand-off. Stdlib only, no curses, so it is unit-testable."""
-import os, re, shutil
+import os, re, shutil, subprocess
 
 KIT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BACKUP_NOTE = os.path.expanduser("~/Library/Application Support/Lokal/backup-folder")
 OWN = {"brain", "output", ".sessions"}  # the project's own folders: a source never merges into them
 
 
@@ -70,6 +71,42 @@ def copy_into(src, dst, kit=KIT):
     return n[0]
 
 
+def last_backup_folder():
+    """The folder chosen last time, or "". Kept outside the kit, where the agent cannot change it."""
+    try:
+        with open(BACKUP_NOTE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def back_up(folder, kit=KIT):
+    """Copy every project and brain to <folder>/Lokal backup, new and changed files only. Returns that path.
+    Files deleted here stay in the backup. Left out: .sessions (chats, browser, Python packages), the model and links.
+    ValueError: refused folder. OSError: the copy failed, or part of it."""
+    dst = os.path.join(check_source(folder, kit), "Lokal backup")
+    if os.path.islink(dst):
+        raise ValueError(f"{dst} is a link. Pick another folder")
+    os.makedirs(dst, exist_ok=True)
+
+    def rsync(src, to, *flags):  # -rt, not -a: no links, which an agent may have planted, and no owners, which a USB stick cannot keep
+        r = subprocess.run(["/usr/bin/rsync", "-rt", *flags, src, to], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+        if r.returncode not in (0, 24):  # 24: a file went away while copying
+            raise OSError((r.stderr.strip().splitlines() or [f"rsync exit {r.returncode}"])[-1])
+
+    for name in ("projects", "brain"):
+        if os.path.isdir(os.path.join(kit, name)):
+            rsync(os.path.join(kit, name), dst, "--exclude=/projects/*/.sessions", "--exclude=/projects/*/brain/.git", "--exclude=/brain/.git")
+    # A brain's history must match exactly: an old branch file left behind would hide the newer commits.
+    for brain in ["brain"] + [f"projects/{p}/brain" for p in list_projects(kit)]:
+        if os.path.isfile(os.path.join(kit, brain, ".git", "HEAD")) and not os.path.islink(os.path.join(kit, brain)):
+            rsync(os.path.join(kit, brain, ".git"), os.path.join(dst, brain), "--delete")
+    os.makedirs(os.path.dirname(BACKUP_NOTE), exist_ok=True)
+    with open(BACKUP_NOTE, "w", encoding="utf-8") as f:
+        f.write(os.path.dirname(dst))
+    return dst
+
+
 def list_projects(kit):
     """Project folder names only (sorted, no dot-folders). Never looks inside them."""
     try:
@@ -82,11 +119,14 @@ def list_projects(kit):
 class State:
     def __init__(self, projects, tor=False, perf=False):
         self.projects, self.tor, self.perf, self.selected = list(projects), tor, perf, 0
+        # For the whole run of Lokal: performance mode is set up; Low Power Mode as it was before that ("<AC> <battery>");
+        # Tor has been explained; the window has been asked to grow.
+        self.kept, self.lpm, self.explained, self.widened = False, None, False, False
 
     def handle_key(self, key):
         last = max(len(self.projects) - 1, 0)
         if len(key) == 1:
-            key = key.lower()  # Shift or Caps Lock must not disable T, N, P, Q, M
+            key = key.lower()  # Shift or Caps Lock must not disable a letter key
         if key in ("KEY_RIGHT", "KEY_DOWN"):
             self.selected = min(self.selected + 1, last)
         elif key in ("KEY_LEFT", "KEY_UP"):
@@ -103,6 +143,10 @@ class State:
             return "new"
         elif key == "m":
             return "stop-model"
+        elif key == "b":
+            return "back-up"
+        elif key == "o" and self.projects:
+            return "output"
         return None
 
 
@@ -111,7 +155,8 @@ def start_command(s, kit):
     if not s.projects:
         raise ValueError("no project to start")
     argv = [os.path.join(kit, "scripts", "start.sh"), "projects/" + s.projects[s.selected]]
-    return argv, {"START_TOR": "y" if s.tor else "n", "START_PERF": "y" if s.perf else "n"}
+    perf = ("kept" if s.kept else "y") if s.perf else "n"
+    return argv, {"START_TOR": "y" if s.tor else "n", "START_PERF": perf, "LOKAL_UI": "1"}
 
 
 def fits(cols, rows):

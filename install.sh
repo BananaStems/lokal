@@ -373,7 +373,7 @@ main() {
       h=$("$HF" env 2>&1 || true)
       case $h in *hf_xet*) ;; *) say "  note: this hf has no hf_xet, so the download will be slower.";; esac
     elif ! dry; then die "Homebrew's hf is missing at $HF."; fi
-    run env HF_XET_HIGH_PERFORMANCE=1 "$HF" "${args[@]}" || die "The model download stopped. Your progress is saved: run the same one-line install again to resume."
+    run "$HF" "${args[@]}" || die "The model download stopped. Your progress is saved: run the same one-line install again to resume."
   fi
   if [ -s "$M/$MMPROJ" ]; then already "image reading"
   else run "$HF" download "$MODEL_REPO" "$MMPROJ" --local-dir "$M" || say "  image reading (0.9 GB) did not download; Lokal works without it. Run the same line again to retry."; fi

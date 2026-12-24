@@ -6,7 +6,7 @@
 ; Reads: your home folder and other drives are hidden; only the kit (or project), OpenCode's folders and the tools below show.
 (deny file-read* (subpath "/Users") (subpath "/Volumes"))
 ; Metadata (stat, no listing or contents) stays visible where path lookups walk: the kit's parent folders
-; (UP, from scripts/up-regex) and the folders above OpenCode's data and git settings.
+; (UP, from scripts/up-regex, with any package.json in them) and the folders above OpenCode's data and git settings.
 (allow file-read-metadata (regex (param "UP")) (literal "/Users") (literal (param "HOME"))
   (literal (string-append (param "HOME") "/.local")) (literal (string-append (param "HOME") "/.local/share"))
   (literal (string-append (param "HOME") "/.config")))

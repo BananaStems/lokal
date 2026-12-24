@@ -3,6 +3,7 @@
 # start Tor and the model, then open OpenCode through scripts/agent.sh. START_TOR, START_PERF = y|n skip the prompts.
 #   scripts/start.sh [projects/<name>]   START_DRYRUN=1 prints the agent.sh line instead of acting
 #   scripts/start.sh --stop-model        stops the hidden model server (the launcher's M key)
+#   scripts/start.sh --lpm-restore       turns Low Power Mode back on where PERF_RESTORE_LPM_AC, _BATT = 1 (the launcher, once)
 #   scripts/start.sh --match             reads `ps -axo pid=,ppid=,command=` lines, prints "<pid> <kind>" it may stop
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -55,6 +56,7 @@ lpm_restore() {
   [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
   [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
 }
+[ "${1:-}" = --lpm-restore ] && { lpm_restore; exit 0; }
 pids() { ps -axo pid=,ppid=,command= | match_procs | awk -v k="$1" '$2 == k { print $1 }'; }
 gone() { for _ in $(seq 1 "$2"); do [ -z "$(pids "$1")" ] && return 0; sleep 1; done; return 1; }
 stop_model() { [ -z "$(pids model)" ] || { kill $(pids model) 2>/dev/null; gone model 10 || kill -9 $(pids model) 2>/dev/null; }; }
@@ -108,7 +110,7 @@ case "$t" in [yY]*) TOR=1 ;; esac
 # services stop. A reboot undoes the GPU limit; the services stay registered, so they come back at next login.
 PERF=0
 if [ -z "${START_PERF:-}" ]; then read -r -p "Performance mode? (quits other apps, more GPU memory) [y/N] " p; else p=$START_PERF; fi
-case "$p" in [yY]*) PERF=1 ;; esac
+case "$p" in [yY]*) PERF=1 ;; kept) export AGENT_PERF=1 ;; esac  # kept: the launcher has set it up already in this run
 if [ "$PERF" = 1 ]; then
   MEM_MB=$(( $(sysctl -n hw.memsize) / 1048576 ))
   GPU_MB=$(( MEM_MB - 6144 )); [ "$GPU_MB" -gt $(( MEM_MB * 2 / 3 )) ] || GPU_MB=0  # under 18 GB the default (0) is higher
@@ -124,7 +126,9 @@ fi
 
 if [ -n "${START_DRYRUN:-}" ]; then
   echo "would run: scripts/agent.sh$([ "$TOR" = 1 ] && echo ' --tor')${PROJ:+ $PROJ}"
-  [ "$PERF" = 1 ] && printf 'would set GPU limit: %s MB\nwould quit: %s\nwould stop services: %s\nwould stop agents: %s\n' "$GPU_MB" "$(echo $APPS)" "$(echo $SVCS)" "$(echo $AGENTS)"
+  # The launcher shows these names before it goes on. An app that gives no name shows as its id.
+  [ "$PERF" = 1 ] && NAMES=$(for a in $APPS; do osascript -e 'on run argv' -e 'name of application id (item 1 of argv)' -e 'end run' "$a" 2>/dev/null || echo "$a"; done | paste -sd, - | sed 's/,/, /g')
+  [ "$PERF" = 1 ] && printf 'would set GPU limit: %s MB\nwould quit: %s\nwould stop services: %s\nwould stop agents: %s\n' "$GPU_MB" "$NAMES" "$(echo $SVCS)" "$(echo $AGENTS)"
   [ "$PERF" = 1 ] && [ "${LPM:-}" = 1 ] && echo "would turn off Low Power Mode"
   exit 0
 fi
@@ -143,10 +147,12 @@ if [ "$PERF" = 1 ]; then
   if [ "${LPM:-}" = 1 ]; then
     say "turning off Low Power Mode (sudo asks for your Mac password)"
     # Restore only the sources that had it (-a 1 would turn "only on battery" into "always"), also if this script dies below.
-    if sudo pmset -a lowpowermode 0; then
+    # The launcher (LOKAL_UI) comes back between projects and does it itself, once.
+    if ! sudo pmset -a lowpowermode 0; then warn "Low Power Mode unchanged"
+    elif [ -z "${LOKAL_UI:-}" ]; then
       export PERF_RESTORE_LPM_AC=$LPM_AC PERF_RESTORE_LPM_BATT=$LPM_BATT
       trap 'lpm_restore' EXIT; trap 'exit 130' INT TERM
-    else warn "Low Power Mode unchanged"; fi
+    fi
   fi
   if [ "$(sysctl -n iogpu.wired_limit_mb)" != "$GPU_MB" ]; then
     say "raising the GPU memory limit to $GPU_MB MB (sudo asks for your Mac password)"
@@ -202,6 +208,7 @@ else
   fi
   say "starting the model (hidden)"
   mkdir -p "${MODEL_LOG%/*}"
+  [ ! -s "$MODEL_LOG" ] || mv -f "$MODEL_LOG" "${MODEL_LOG%.log}.previous.log"  # says why the last one stopped
   # In its own session (macOS has no setsid command), so closing this window, Ctrl-C or quitting Terminal cannot stop it.
   perl -MPOSIX=setsid -e 'setsid; exec @ARGV' scripts/serve.sh </dev/null >"$MODEL_LOG" 2>&1 &
   for _ in $(seq 1 180); do healthy && break; kill -0 $! 2>/dev/null || break; printf .; sleep 1; done; echo  # fail fast if it died

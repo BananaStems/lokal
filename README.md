@@ -17,6 +17,10 @@ curl -fsSL https://raw.githubusercontent.com/BananaStems/lokal/stable/install.sh
 
 The installer pauses once for your Mac password. To update later, press M in Lokal to stop the model, quit Lokal, then run the install line again.
 
+## Backup
+
+Press B in Lokal and drag in a folder, best on another drive. It copies your projects and their notes, new and changed files only. Chats and the model are left out.
+
 ## Tor mode
 
 Tor mode is for authorised testing only.

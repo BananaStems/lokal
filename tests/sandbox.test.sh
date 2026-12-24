@@ -8,6 +8,8 @@ OTHER="$ROOT/projects/zz-test-$$-other"
 UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)   # the per-user temp folder, shared by every process
 UCACHE=$(cd "$(getconf DARWIN_USER_CACHE_DIR)" && pwd -P)   # the per-user cache folder beside it
 trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/node_modules/$p" "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p"; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
+# A failed mktemp must stop the test: `cd ""` stays in the kit, and the folder is deleted later.
+tmpd() { local d; d=$(mktemp -d) && [ -d "$d" ] && (cd "$d" && pwd -P); }
 mkdir -p "$PR/brain" "$PR/output" "$PR/.sessions" "$OTHER" "$ROOT/.sessions"
 echo spec > "$PR/spec.txt"; echo other > "$OTHER/other.txt"
 git -C "$PR/brain" init -q && cp "$ROOT/scripts/project/INDEX.template.md" "$PR/brain/INDEX.md" && mkdir -p "$PR/.sessions/tmp" && git -C "$PR/brain" add INDEX.md && git -C "$PR/brain" -c user.email=t@t -c user.name=t -c core.hooksPath=/dev/null commit -qm t
@@ -46,6 +48,9 @@ expect write_work allowed tee -a "$ROOT/work/$p"
 expect git_status allowed git -C "$ROOT" status --short
 expect write_outside blocked tee -a "$HOME/Desktop/$p"
 hidden read_ssh ls "$HOME/.ssh"
+# OpenCode stats package.json in every folder above a plugin; a refusal stops the plugin. Its contents stay hidden.
+if [ -e "$HOME/package.json" ]; then expect stat_package_json_above allowed stat "$HOME/package.json"; hidden read_package_json_above cat "$HOME/package.json"
+else echo "SKIP package.json above the kit (none in the home folder)"; fi
 hidden list_home ls "$HOME"
 hidden list_documents ls "$HOME/Documents"
 hidden read_volumes ls /Volumes
@@ -94,7 +99,7 @@ if [ -d "$ROOT/brain/.git" ]; then
   expect commit_in_kit_brain allowed git -C "$ROOT/brain" -c user.email=t@t -c user.name=t commit-tree -m probe 'HEAD^{tree}'
 else echo "SKIP kit brain probes (no brain repo yet)"; fi
 # Renaming brain/ itself would carry .git out from under the denies. Probed in a scratch kit, never the live one.
-SK=$(cd "$(mktemp -d)" && pwd -P); mkdir -p "$SK/brain/.git" "$SK/work"; SAVEK=$KITW; KITW=$SK
+SK=$(tmpd) || exit 1; mkdir -p "$SK/brain/.git" "$SK/work"; SAVEK=$KITW; KITW=$SK
 expect rename_kit_brain_dir blocked mv "$SK/brain" "$SK/work/x"
 KITW=$SAVEK; rm -rf "$SK"
 
@@ -235,7 +240,7 @@ else echo "FAIL browser_stop_deletes_history"; fails=$((fails + 1)); fi
 
 # A hostile page under --no-sandbox must not read the real browser profile or other credential stores.
 # Probe with a planted fake HOME so the test is meaningful even when a given dir is absent for the real user.
-FAKEH=$(cd "$(mktemp -d)" && pwd -P); mkdir -p "$FAKEH/Library/Application Support/Google/Chrome/Default" "$FAKEH/.docker" "$FAKEH/.config/gcloud"
+FAKEH=$(tmpd) || exit 1; mkdir -p "$FAKEH/Library/Application Support/Google/Chrome/Default" "$FAKEH/.docker" "$FAKEH/.config/gcloud"
 echo SECRET-COOKIE > "$FAKEH/Library/Application Support/Google/Chrome/Default/Cookies"
 echo SECRET-DOCKER > "$FAKEH/.docker/config.json"; echo SECRET-GCLOUD > "$FAKEH/.config/gcloud/creds.db"; echo ok > "$FAKEH/public.txt"
 bsbh() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D SCRATCH="$PR/.sessions/tmp" -D HOME="$FAKEH" "$@" </dev/null; }
