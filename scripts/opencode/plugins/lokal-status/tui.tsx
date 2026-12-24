@@ -232,10 +232,10 @@ export default Plugin.define({
     // OpenCode's footer does not scroll, so this stays at the bottom. The margin: as wide as the panels above.
     ctx.ui.slot({ append: "sidebar.footer", render: (at) => <box marginRight={1} backgroundColor={G.bk}><Context id={at.sessionID} /></box> })
 
-    // Under the message box, at every window size, in OpenCode's own colours.
-    ctx.ui.slot({ append: "prompt.footer.status", render: () => <box flexDirection="row" gap={2} flexShrink={0}>
+    // Under the message box, at every window size, in OpenCode's own colours. While a reply runs, what does not fit beside "esc interrupt" wraps out of sight, the last first.
+    ctx.ui.slot({ append: "prompt.footer.status", render: () => <box flexDirection="row" flexWrap="wrap" height={1} overflow="hidden" columnGap={2} minWidth={10} flexShrink={!asked() && here() && ctx.data.session.status(here()) === "running" ? 999 : 0}>
       <text wrapMode="none" selectable={false} fg={asked() ? ctx.theme.text.feedback.warning.base : ctx.theme.text.base} onMouseUp={click(() => leave("projects"))}>{!asked() ? "◄ projects" : `◄ stop the reply? again ${asked() === "projects" ? "to leave" : `for ${asked()}`}`}</text>
-      <Show when={mem() && !asked()}><text wrapMode="none" fg={ctx.theme.text.muted}>{`${here() && methhead.on(here()) ? "Methhead  " : ""}${on.Tor ? "Tor  " : ""}${perf ? "Perf  " : ""}${mem()[0]}/${mem()[1]} GB`}</text></Show>
+      <For each={mem() && !asked() ? [here() && methhead.on(here()) && "Methhead", on.Tor && "Tor", perf && "Perf", `${mem()[0]}/${mem()[1]} GB`].filter(Boolean) : []}>{(t) => <text wrapMode="none" fg={ctx.theme.text.muted}>{t}</text>}</For>
     </box> })
 
     ctx.ui.slot({ append: "app", render: () => {

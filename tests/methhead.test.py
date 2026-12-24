@@ -184,7 +184,7 @@ def typed():
 
 def small():
     """An 80 x 24 window has no sidebar."""
-    line = lambda s: re.search(r"◄ projects +Methhead +\d+/\d+ GB", s)
+    line = lambda s: "◄ projects  Methhead" in s
     o = start("small", cols=80, rows=24)
     o.type("/methhead"); check(o.until("What to reach"), "/methhead on the start screen: with no goal there is a hint")
     enter(o); check(quiet(o, 1) and ASKS not in o.screen() and "did not start" not in o.screen(), "an empty goal starts nothing")
@@ -193,10 +193,10 @@ def small():
     o.type("/methhead"); o.until(ASKS); o.type("Build the shed.", enter=False); esc(o)
     check(quiet(o, 1) and ASKS not in o.screen() and not line(o.screen()), "esc starts nothing")
     o.type("/methhead"); o.until(ASKS); o.type("Build the shed.", enter=False); play(o.model, ["slow"]); enter(o); said = asked(o, 1)
-    check(RULES in said and o.until(lambda s: "Goal: Build the shed." in s and line(s)), "a goal makes a chat and opens it, and the bottom line says Methhead")
+    check(RULES in said and o.until(lambda s: "Goal: Build the shed." in s and "esc interrupt  ◄ projects  Methhead" in s), "a goal makes a chat and opens it, and the bottom line says Methhead beside a whole 'esc interrupt'")
     check(len(awake(o)) == 1, "the Mac is kept awake")
     esc(o); o.until(lambda s: "again" in s, 2); esc(o)
-    check(o.until(lambda s: not line(s), 3) and not awake(o), "esc during a reply: off, and the Mac may sleep again")
+    check(o.until(lambda s: not RUNS(s) and not line(s) and not awake(o), 3), "esc during a reply: off, and the Mac may sleep again")
     check(quiet(o, 3), "and the AI is asked nothing more")
     o.close()
 
