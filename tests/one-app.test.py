@@ -173,14 +173,12 @@ def updating():
     new = "# History\n\n## 1.11 - 03/02/2026\n- Zebra note\n\n## 1.10 - 02/02/2026\n- Quokka note\n\n" + old.split("\n\n", 1)[1]
     def repo(w):
         k, pub = w.kit, w.d + "/pub"
-        open(k + "/CHANGELOG.md", "w").write(old); script(k + "/install.sh", installer("old")); open(k + "/.gitignore", "w").write("projects/\nnode_modules/\n__pycache__/\n")
-        open(k + "/package-lock.json", "w").write("1"); os.makedirs(k + "/node_modules/old-package")
+        open(k + "/CHANGELOG.md", "w").write(old); script(k + "/install.sh", installer("old")); open(k + "/.gitignore", "w").write("projects/\n__pycache__/\n")
         git(k, "init", "-q", "-b", "stable"); git(k, "add", "-A"); git(k, "commit", "-qm", "1.9")
         git(w.d, "clone", "-q", k, pub); git(k, "remote", "add", "origin", pub); git(k, "fetch", "-q"); git(k, "branch", "-q", "-u", "origin/stable")
-        open(pub + "/CHANGELOG.md", "w").write(new); script(pub + "/install.sh", installer("new")); open(pub + "/package-lock.json", "w").write("2"); git(pub, "commit", "-qam", "1.11")
+        open(pub + "/CHANGELOG.md", "w").write(new); script(pub + "/install.sh", installer("new")); git(pub, "commit", "-qam", "1.11")
     w = Lokal("updating", before=repo); was = git(w.kit, "rev-parse", "HEAD"); now = git(w.d + "/pub", "rev-parse", "HEAD")
     def at(): return git(w.kit, "rev-parse", "HEAD") if not git(w.kit, "status", "--short", "-uno") else "changed files"
-    def packages(): return os.path.isdir(w.kit + "/node_modules/old-package")
     mark = w.kit + "/.git/lokal-update"
     def again(): w.start(); return w.until("Later")
     w.home(); time.sleep(2); check(len(w.read("asked")) == 1 and not w.until("Later", 1), "with GitHub out of reach nothing is said")
@@ -192,16 +190,16 @@ def updating():
     check(w.until("Update to 1.11"), "Esc is later, with a reminder on the main screen"); check(w.open(), "and projects open as before"); w.leave(); w.home()
 
     open(w.d + "/home/fail", "w").close(); w.type("u"); w.until("Later"); w.type("u")
-    check(w.until("still on version 1.9") and w.until(None) and w.code != 0 and at() == was and packages() and w.read("home/installed") == ["new " + w.kit], "an installer that fails leaves the old version")
+    check(w.until("still on version 1.9") and w.until(None) and w.code != 0 and at() == was and w.read("home/installed") == ["new " + w.kit], "an installer that fails leaves the old version")
     os.rename(w.d + "/home/fail", w.d + "/home/slow"); os.unlink(w.d + "/home/installed"); again(); w.type("u"); half = w.until("HALF-WAY") and at() == now
     for _ in range(4):
         if w.code is None: w.type("\x03"); w.until("\0", .02)  # keep reading: Ctrl-C drops what was printed and not read yet
-    check(half and w.until("still on version 1.9") and w.until(None) and at() == was and packages() and not os.path.exists(mark), "so does Ctrl-C half way, pressed more than once")
+    check(half and w.until("still on version 1.9") and w.until(None) and at() == was and not os.path.exists(mark), "so does Ctrl-C half way, pressed more than once")
     again(); w.type("u"); half = w.until("HALF-WAY") and at() == now; pid = int(open(mark).read().split()[1])
     r = subprocess.run([w.kit + "/scripts/launch"], env=w.env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     check(half and r.returncode != 0 and "another window" in r.stdout and at() == now, "a second window waits for the update")
     os.kill(pid, 9); w.until(None); half = at() == now; w.start(w.kit + "/scripts/launch")
-    check(half and w.until("1.11 is ready") and w.until("Later") and at() == was and packages() and not os.path.exists(mark), "after a crash the next launch goes back, and offers it again"); w.type("\x1b"); w.home(); w.type("q"); w.until(None); os.rename(w.d + "/home/slow", w.d + "/home/fail")
+    check(half and w.until("1.11 is ready") and w.until("Later") and at() == was and not os.path.exists(mark), "after a crash the next launch goes back, and offers it again"); w.type("\x1b"); w.home(); w.type("q"); w.until(None); os.rename(w.d + "/home/slow", w.d + "/home/fail")
     open(w.kit + "/install.sh", "a").write("# mine\n"); again(); w.type("u")
     check(w.until("still on version 1.9") and w.until(None) and git(w.kit, "rev-parse", "HEAD") == was and len(w.read("home/installed")) == 2 and "# mine" in open(w.kit + "/install.sh").read(), "a file changed by hand stops the update and is kept")
     git(w.kit, "checkout", "-q", "install.sh"); os.unlink(w.d + "/home/fail"); again(); w.type("u")

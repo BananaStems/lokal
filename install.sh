@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lokal installer. The release export replaces the repo placeholder below with owner/repo.
+# Lokal installer.
 # Runs as `curl -fsSL <raw url>/install.sh | bash`: bash reads this file from stdin, so prompts read /dev/tty,
 # and the only top-level command is the final `main "$@"` (a cut-off download defines functions and runs nothing).
 # Test knobs: INSTALL_DRYRUN=1, INSTALL_DIR, INSTALL_DESKTOP, INSTALL_TORRC, INSTALL_ARCH,
@@ -280,7 +280,6 @@ main() {
   local DESKTOP=${INSTALL_DESKTOP:-$HOME/Desktop} REDTEAM=n UPD=n
   local BREW PREFIX HF TORRC M q m src
   if dry; then say "Lokal installer (dry run: nothing will change)"; else say "Lokal installer"; fi
-  if ! dry && [ "${REPO#@}" != "$REPO" ]; then die "This copy of install.sh was not exported from a release. Use the one-line installer."; fi
 
   step 1 "Check this Mac"
   check_hw || exit 1

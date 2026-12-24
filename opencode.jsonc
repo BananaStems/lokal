@@ -24,7 +24,7 @@
   // --auto approves everything except these. Shell matching is best effort (docs), so this is a guard, not a sandbox.
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "deny" },
-    // The rules browse with the headless Chrome only. A denied tool also leaves the prompt.
+    // The rules browse with Lokal's own browser only. A denied tool also leaves the prompt.
     { "action": "webfetch", "resource": "*", "effect": "deny" },
     { "action": "websearch", "resource": "*", "effect": "deny" },
     // The security skills' list is over half of a session's start. scripts/agent.sh allows them in projects with pentest in the name.

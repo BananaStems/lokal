@@ -1,8 +1,0 @@
-{
-  "name": "lokal",
-  "private": true,
-  "description": "Kit tooling; puppeteer-core drives the installed Chrome in Tor mode (no bundled browser).",
-  "dependencies": {
-    "puppeteer-core": "^24.43.1"
-  }
-}

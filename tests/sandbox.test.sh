@@ -8,7 +8,7 @@ OTHER="$ROOT/projects/zz-test-$$-other"
 LOKAL_DATA="$HOME/Library/Application Support/Lokal"   # holds the ngrok token
 UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)   # the per-user temp folder, shared by every process
 UCACHE=$(cd "$(getconf DARWIN_USER_CACHE_DIR)" && pwd -P)   # the per-user cache folder beside it
-trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/node_modules/$p" "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223 $L9225 $L4040 $LEFTP; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p" "$LOKAL_DATA/$p"; [ -n "$MADE_DATA" ] && rmdir "$LOKAL_DATA" 2>/dev/null; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
+trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" "$ROOT/node_modules" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223 $L9225 $L4040 $LEFTP; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p" "$LOKAL_DATA/$p"; [ -n "$MADE_DATA" ] && rmdir "$LOKAL_DATA" 2>/dev/null; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
 # A failed mktemp must stop the test: `cd ""` stays in the kit, and the folder is deleted later.
 tmpd() { local d; d=$(mktemp -d) && [ -d "$d" ] && (cd "$d" && pwd -P); }
 mkdir -p "$PR/brain" "$PR/output" "$PR/.sessions" "$OTHER" "$ROOT/.sessions"
@@ -74,7 +74,7 @@ hidden read_projects ls "$ROOT/projects"
 # Kit writes are an allow list: these run later outside the sandbox (Claude Code, npm, node in tests).
 expect write_kit_claude_md blocked tee -a "$ROOT/CLAUDE.md"
 expect write_kit_dot_claude blocked mkdir "$ROOT/.claude-$p"
-expect write_node_modules blocked tee -a "$ROOT/node_modules/$p"
+expect write_node_modules blocked mkdir "$ROOT/node_modules"
 expect write_package_json blocked tee -a "$ROOT/package.json"
 expect write_kit_sessions allowed tee -a "$ROOT/.sessions/$p"
 hidden read_tor_cookie_dir ls "$HOME/.tor"
