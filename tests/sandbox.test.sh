@@ -147,6 +147,7 @@ expect write_user_cache blocked tee -a "$UCACHE/$p"
 [ -z "$MADE_SJP" ] || hidden read_project_config_service_json cat "$ROOT/scripts/project/service.json"   # project mode can read scripts/ too
 expect read_own_file allowed cat "$PR/spec.txt"
 expect edit_own_file blocked tee -a "$PR/spec.txt"
+expect bash_here_document allowed env P="$PR" /bin/bash -c $'cd "$P" && cat <<E\nx\nE'   # macOS's bash ignores TMPDIR for it and uses the current folder
 expect write_project_brain allowed tee -a "$PR/brain/$p"
 expect write_output allowed tee -a "$PR/output/$p"
 expect write_sessions allowed tee -a "$PR/.sessions/$p"

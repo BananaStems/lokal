@@ -69,7 +69,9 @@
 (allow file-write*
   (subpath (string-append (param "PROJ") "/brain"))
   (subpath (string-append (param "PROJ") "/output"))
-  (subpath (string-append (param "PROJ") "/.sessions")))
+  (subpath (string-append (param "PROJ") "/.sessions"))
+  ; macOS's bash and sh ignore TMPDIR: they keep a here-document in the current folder for a moment, under this name.
+  (require-all (subpath (param "PROJ")) (regex #"/sh-thd-[0-9]+$")))
 (deny file-write*
   (literal (string-append (param "PROJ") "/brain/.git"))
   (literal (string-append (param "PROJ") "/brain/.git/config"))
