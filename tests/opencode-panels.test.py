@@ -1,6 +1,6 @@
 """Lokal's panels and the way back to the launcher, in the real OpenCode with a stand-in for the model. Usage: python3 tests/opencode-panels.test.py
 Works on a copy of the plugin with another port, so a real model is never touched. Run it again after an OpenCode update."""
-import fcntl, http.server, json, os, pty, re, select, shutil, signal, struct, sys, tempfile, termios, threading, time
+import codecs, fcntl, http.server, json, os, pty, re, select, shutil, signal, struct, sys, tempfile, termios, threading, time
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 T = os.path.realpath(tempfile.mkdtemp(prefix="lokal-panels-"))
@@ -83,6 +83,7 @@ class OpenCode:
         full = {**base, "TERM": "xterm-256color", "COLORTERM": "truecolor", "OPENCODE_CONFIG_DIR": home + "/cfg", "OPENCODE_CONFIG_CONTENT": json.dumps(conf),
                 "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "NO_PROXY": "127.0.0.1,localhost", "OPENCODE_CLI_CONFIG_CONTENT": CLI,
                 "XDG_DATA_HOME": home + "/d", "XDG_STATE_HOME": home + "/s", "XDG_CACHE_HOME": home + "/c", **env}
+        self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode  # a character can be split over two reads
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             time.sleep(.2); os.chdir(proj); os.execvpe("opencode", ["opencode", "--standalone", "--auto"], full)
@@ -122,7 +123,7 @@ class OpenCode:
             if self.code is None and select.select([self.fd], [], [], .05)[0]:
                 try: data = os.read(self.fd, 65536)
                 except OSError: data = b""
-                if data: self.feed(data.decode("utf-8", "replace"))
+                if data: self.feed(self.decode(data))
                 else: self.code = os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])  # macOS: an empty read
             if want is None and self.code is not None: return True
             if want is not None and (want(self.screen()) if callable(want) else want in self.screen()): return True
