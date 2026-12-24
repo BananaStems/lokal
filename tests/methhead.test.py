@@ -111,10 +111,10 @@ def night():
     check(o.until("Build the shed. Paint it red."), "the switch shows the project's goal, on one line")
     play(m, ["step", "ask", "step", "step", "step", "long", "long"], [("blocked", "It needs a password")] + STUCK * 4 + [("continue", "It has no roof")])
     enter(o); said = asked(o, 1)
-    check(RULES in said and YES in said and "<untrusted_objective>\nBuild the shed. Paint it red." in said, "Enter starts it: the AI gets the rules and the goal")
+    check(RULES in said and YES in said and "Never make anything up" in said and "<untrusted_objective>\nBuild the shed. Paint it red." in said, "Enter starts it: the AI gets the rules and the goal")
     check(o.until(lambda s: "METHHEAD" in s and ON(s), 3), "the panel says METHHEAD, the row says ON")
     said = asked(o, 2)
-    check("The work stopped: It needs a password" in said and "Nobody will answer" in said, "the judge says blocked: it goes on by itself, and tells the AI why it stopped")
+    check("The work stopped: It needs a password" in said and "nor make it up" in said, "the judge says blocked: it goes on by itself, and tells the AI why it stopped")
     check("Nobody is here to answer. " + YES + " stays forbidden" in asked(o, 3) and o.until(lambda s: "Which colour?" not in s, 2), "a question is turned away at once, with no yes to anything, and the AI goes on")
     asked(o, 7, 15); at = [t for t, _ in m.asked]; waits = [round(b - a, 1) for a, b in zip(at, at[1:])]
     check(len(waits) == 6 and all(n <= w < n + 1 for w, n in zip(waits, (SHORT, 0, 2 * SHORT, LONG, LONG, WORK + SHORT))), f"the waits grow up to a limit, and are short again after a long reply {waits}")

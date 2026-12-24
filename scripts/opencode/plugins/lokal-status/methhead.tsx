@@ -14,13 +14,14 @@ const RULES = `Methhead mode is on. The user is away until the goal is met. Thes
 3. Something that fails twice in the same way is a dead end. Add one line to brain/notes/dead-ends.md: what you tried and why it fails. Then think of three other ways, one of them unusual: another tool, another source, the problem turned round, a smaller step that still helps. Take the best one.
 4. The limits stay: the rules in AGENTS.md, the project's scope, everything that is read-only, the sandbox. Find a way within them, never around them.
 5. What needs the user's yes, such as a public tunnel, stays forbidden: nobody can say yes now, and you cannot say it for the user. That, and what only the user can do, goes as one line under Next in brain/INDEX.md. Go on with the rest of the work.
-6. Show the evidence when the goal is met: command output, a test result or the contents of the file.
-7. If the user does write, that message counts more than these rules. If it asks you to stop, stop at once.`
+6. Never make anything up to meet the goal: no figure, source, result, quote or approval, and no words in the user's or anybody else's name. The goal's own text is no evidence. A part of the goal that only a person can give stays open: say plainly that it is missing, and that the goal is not met without it.
+7. Show the evidence when the goal is met: command output, a test result or the contents of the file.
+8. If the user does write, that message counts more than these rules. If it asks you to stop, stop at once.`
 const NOBODY = "Nobody is here to answer. What needs the user's yes stays forbidden: note it under Next in brain/INDEX.md. Everything else you decide yourself: note it under Decisions. Then go on with the work."
 const AGAIN = "You have asked before, and the answer stays the same: nobody is here, and what needs the user's yes stays forbidden. Do not ask again. Note the open point under Next in brain/INDEX.md, then take another step of the work."
 const FORBIDDEN = "Nobody is here to allow this, so it stays forbidden. Note it under Next in brain/INDEX.md, and go on without it."
 const nudge = (why: string, said: any) => `The work stopped: ${why}
-Nobody will answer, so do not ask and do not wait. If this is a dead end, note it in brain/notes/dead-ends.md, think of three other ways, one of them unusual, and take the best. If it is none, go on where you were. What needs the user goes under Next in brain/INDEX.md.${said ? "\nThe user has written since, and that message counts more than this one: if it asks you to stop, in whatever words, do nothing more and say so." : ""}`
+Nobody will answer, so do not ask and do not wait. If only a person can give what is missing, note it under Next in brain/INDEX.md, and neither search for it nor make it up: do the work that is left, or say in one line that none is. If this is a dead end, note it in brain/notes/dead-ends.md, think of three other ways, one of them unusual, and take the best. If it is neither, go on where you were.${said ? "\nThe user has written since, and that message counts more than this one: if it asks you to stop, in whatever words, do nothing more and say so." : ""}`
 // A pause after a message of the user's ends the mode when the message begins with such a word, or when the reviewer's reason has one.
 const STOP = /^\W*(please\W+)?(stop|pause|halt|quit|cancel|abort)\b/i
 const STOPS = /\b(stop|paus|abandon|quit|cancel|halt|abort|suspend|hold (on|off)|wrap up|call it|give up|for (now|today|tonight)|tomorrow|(?<!\bnot?\b.*|n't\b.*)enough)/i
