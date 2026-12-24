@@ -78,6 +78,13 @@ check_dir() {
   say "\"$INSTALL_DIR\" is not a Lokal kit. Move it, or set INSTALL_DIR to another folder." >&2; return 1
 }
 
+# rejoin: the public history was written anew on 24/12/2026, so a pull no longer reaches older copies. One that holds exactly an older
+# public version moves over here (--keep: never over a file changed by hand). Any other stays as it is, and the pull says why.
+rejoin() {
+  git -C "$INSTALL_DIR" fetch -q 2>/dev/null && ! git -C "$INSTALL_DIR" merge-base --is-ancestor HEAD '@{u}' || return 0
+  case $(git -C "$INSTALL_DIR" log --format=%T '@{u}') in *"$(git -C "$INSTALL_DIR" rev-parse 'HEAD^{tree}')"*) git -C "$INSTALL_DIR" reset -q --keep '@{u}' ;; esac
+}
+
 model_dir() { printf '%s/models/qwen4-swift-heretic' "$INSTALL_DIR"; }  # the same path as MODEL in scripts/serve.sh
 # old_model: kits installed before 23/12/2026 hold Heretic v3, which nothing uses any more.
 old_model() { local d=$INSTALL_DIR/models/qwen4-heretic-v3; [ ! -d "$d" ] || say "  The old model is no longer used. Delete \"$d\" to free about 31 GB."; }
@@ -318,7 +325,7 @@ main() {
   if [ -d "$INSTALL_DIR/.git" ]; then
     if dry; then already "\"$INSTALL_DIR\" (a re-run pulls updates)"
     elif [ "$0" -ef "$INSTALL_DIR/install.sh" ]; then already "\"$INSTALL_DIR\""   # started by Lokal: a newer kit would not fit this script, and updates are asked for first
-    else git -C "$INSTALL_DIR" pull --ff-only || die "  Updates were NOT applied: git could not update the kit (the reason is above; check your connection and any changes you made inside \"$INSTALL_DIR\"). Lokal keeps working with the copy you have. Run the same line again to retry."; fi
+    else rejoin || true; git -C "$INSTALL_DIR" pull --ff-only || die "  Updates were NOT applied: git could not update the kit (the reason is above; check your connection and any changes you made inside \"$INSTALL_DIR\"). Lokal keeps working with the copy you have. Run the same line again to retry."; fi
   else run git clone -b stable "https://github.com/$REPO.git" "$INSTALL_DIR"; fi
   for q in work projects models; do   # the release ships none of these
     if [ -d "$INSTALL_DIR/$q" ]; then already "$q/"; else run mkdir -p "$INSTALL_DIR/$q"; fi

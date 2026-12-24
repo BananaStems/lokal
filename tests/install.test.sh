@@ -25,4 +25,9 @@ echo mine >> "$KIT/CHANGELOG.md"; rm -rf "$KIT/models"; : > "$T/downloads"; inst
 git -C "$KIT" checkout -q CHANGELOG.md; touch "$T/pinned"; echo "$(git -C "$KIT" rev-parse HEAD) 1" > "$KIT/.git/lokal-update"
 install < "$ROOT/install.sh"; check "the install line updates, also when Homebrew cannot update a tool" [ "$? $(version)" = "0 new" ]
 check "and an update that broke off before is not undone later" [ ! -e "$KIT/.git/lokal-update" ]
+# The public history written anew: the same contents in other commits, and a new version on top.
+a=$(git -C "$PUB" commit-tree -m a 'HEAD~1^{tree}'); a=$(git -C "$PUB" commit-tree -m b -p "$a" 'HEAD^{tree}'); git -C "$PUB" reset -q --soft "$a"; echo newer > "$PUB/CHANGELOG.md"; git -C "$PUB" commit -qam newer
+echo mine > "$KIT/mine"; git -C "$KIT" add mine; git -C "$KIT" commit -qm mine; install < "$ROOT/install.sh"; check "a public history written anew: a kit with a commit of its own is kept" [ "$? $(version) $(git -C "$KIT" log -1 --format=%s)" = "1 new mine" ]
+git -C "$KIT" reset -q --hard HEAD~1; echo mine >> "$KIT/CHANGELOG.md"; install < "$ROOT/install.sh"; check "one with a file changed by hand too" [ "$? $(version | tail -1)" = "1 mine" ]
+git -C "$KIT" checkout -q CHANGELOG.md; install < "$ROOT/install.sh"; check "and one that holds an older public version moves over to it" [ "$? $(version)" = "0 newer" ]
 [ "$fails" = 0 ]
