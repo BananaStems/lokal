@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Stops everything a session left running in the AI's sandbox: scripts/stop-leftovers <mark>. agent.sh runs it when a project closes.
+The session's sandbox rules refuse one made-up service name, the mark (agent.sb), and allow every other. No other program
+answers that way: unsandboxed ones are allowed both names, Apple's sandboxed ones are refused both.
+Exit 0: nothing is left. Exit 1: something is, or it could not be checked; the reason is on stderr."""
+import ctypes, os, signal, subprocess, sys, time
+
+SERVICE, QUIET = 2, 0x40000000
+
+
+def main(mark):
+    lib = ctypes.CDLL("/usr/lib/libSystem.dylib"); ask, pids = lib.sandbox_check, (ctypes.c_int * 100000)()  # macOS pids end at 99999
+    ask.restype, ask.argtypes = ctypes.c_int, [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]  # the name is variadic: leave it out here
+    answer = lambda pid, name: ask(pid, b"mach-lookup", SERVICE | QUIET, ctypes.c_char_p(name))
+
+    def find():
+        # ps answers 10 ms late: a program that keeps forking and ending was never seen in its list.
+        n = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+        return [p for p in pids[:max(n, 0)] if p > 1 and answer(p, mark.encode()) == 1 and answer(p, b"lokal.allowed") == 0]
+
+    def stop(pids, sig):
+        for p in pids:
+            try: os.kill(p, sig)
+            except OSError: pass  # gone already, or refused: the next look tells
+
+    # sandbox_check is undocumented: an empty answer counts only once it has found a program known to carry the mark.
+    probe = subprocess.Popen(["/usr/bin/sandbox-exec", "-D", "MARK=" + mark, "-p",
+        '(version 1)(allow default)(deny mach-lookup (global-name (param "MARK")))', "/bin/sleep", "20"], stderr=subprocess.DEVNULL)
+    start = time.monotonic()
+    while probe.pid not in (left := find()):
+        if probe.poll() is not None or time.monotonic() - start > 5:
+            probe.kill(); return "Lokal could not check for programs the AI left running: macOS no longer shows them."
+        time.sleep(0.02)
+    stop(left, signal.SIGTERM)
+    start = time.monotonic()
+    while left:
+        time.sleep(0.05); probe.poll()  # poll: an ended probe stays listed until it is collected
+        left, waited = find(), time.monotonic() - start
+        if waited > 6: return "Lokal could not stop programs the AI left running: " + " ".join(map(str, left)) if left else 0
+        if waited > 2: stop(left, signal.SIGKILL)  # every round: programs may start new ones
+    return 0
+
+
+try: sys.exit(main(sys.argv[1]))
+except Exception as e: sys.exit(f"Lokal could not check for programs the AI left running: {e}")

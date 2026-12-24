@@ -1,63 +1,83 @@
 #!/usr/bin/env bash
-# Runs Google Chrome for Tor mode under scripts/browser.sb, with all traffic via the local Tor SOCKS port.
-#   tor-browser start <scratch-dir> [--open]   launch headless Chrome, print its CDP endpoint
-#   tor-browser stop  <scratch-dir> [--open]   kill it and delete its profile (history, cookies, cache)
-# --open: open mode for people without ego lite: direct network (browser-open.sb), port 9223, profile chrome-open, images on.
-# shortcut: fixed CDP ports (9222 Tor, 9223 open) — one of each at a time; raise to per-session ports if more must run.
+# The AI's web browser: Obscura (stealth), behind the tracker filter (scripts/browser-filter.py). Both run sandboxed.
+#   tor-browser start <scratch-dir> [--open]   start both, print the address of the browser's tools (MCP)
+#   tor-browser stop  <scratch-dir> [--open]   stop them and delete what the browser kept
+#   tor-browser install                        download the browser (about 71 MB) if this Mac lacks this version
+# Tor mode: ports 9222 and 9224 (filter), everything leaves through Tor. --open: ports 9223 and 9225, straight to the internet.
+# shortcut: fixed ports, so one session of each mode at a time; raise to per-session ports if more must run.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-cmd=${1:-}; SCRATCH=${2:-}; MODE=${3:-}
-[ -n "$SCRATCH" ] && { [ -z "$MODE" ] || [ "$MODE" = --open ]; } || { echo "usage: tor-browser start|stop <scratch-dir> [--open]" >&2; exit 2; }
-if [ "$MODE" = --open ]; then
-  PORT=9223; DIR=chrome-open; PROFILE="$ROOT/scripts/browser-open.sb"; NETFLAGS=(); PROFILE_ARGS=(-D BASE="$ROOT/scripts/browser.sb")
-else
-  PORT=9222; DIR=chrome; PROFILE="$ROOT/scripts/browser.sb"
-  NETFLAGS=(--proxy-server=socks5://127.0.0.1:9050 --blink-settings=imagesEnabled=false); PROFILE_ARGS=()
+VERSION=0.2.9
+SHA=6b45f77a990d68713b5bbc3b36e0e2624cd5b67db8e3f7374b63983e58be0f75   # of the download, from the release page
+URL=https://github.com/h4ckf0r0day/obscura/releases/download/v$VERSION/obscura-aarch64-macos-stealth.tar.gz
+DATA="$HOME/Library/Application Support/Lokal/browser"   # outside the kit: the sandboxed AI cannot change it
+BIN="$DATA/obscura-$VERSION"
+usage() { echo "usage: tor-browser start|stop <scratch-dir> [--open] | install" >&2; exit 2; }
+
+if [ "${1:-}" = install ]; then
+  [ ! -x "$BIN" ] || exit 0
+  mkdir -p "$DATA" && T=$(mktemp -d "$DATA/new.XXXXXX") || exit 1
+  trap 'rm -rf "$T"' EXIT
+  curl -fL --progress-bar -o "$T/browser.tar.gz" "${LOKAL_BROWSER_URL:-$URL}" || { echo "The browser could not be downloaded." >&2; exit 1; }
+  [ "$(shasum -a 256 "$T/browser.tar.gz" | cut -d' ' -f1)" = "$SHA" ] || { echo "The browser download is damaged or was changed. Nothing was installed." >&2; exit 1; }
+  tar -xzf "$T/browser.tar.gz" -C "$T" obscura && chmod 755 "$T/obscura" && mv "$T/obscura" "$BIN" || exit 1
+  for old in "$DATA"/obscura-*; do [ "$old" = "$BIN" ] || rm -f "$old"; done
+  exit 0
 fi
+
+cmd=${1:-}; SCRATCH=${2:-}; MODE=${3:-}
+[ -n "$SCRATCH" ] && { [ -z "$MODE" ] || [ "$MODE" = --open ]; } || usage
+if [ "$MODE" = --open ]; then
+  PORT=9223; FPORT=9225; DIR=browser-open; NET=open; NETFLAGS=(--allow-private-network)   # a project's own test server
+  FILTER_SB=(-f "$ROOT/scripts/browser-open.sb" -D BASE="$ROOT/scripts/browser.sb")
+else
+  PORT=9222; FPORT=9224; DIR=browser; NET=tor; NETFLAGS=(); FILTER_SB=(-f "$ROOT/scripts/browser.sb")
+fi
+D="$SCRATCH/$DIR"
+# This runs outside the sandbox and SCRATCH is agent-writable: never follow a link the agent planted.
+no_links() { for f in "$(dirname "$SCRATCH")" "$SCRATCH"; do [ -L "$f" ] && { echo "refusing: $f is a symlink" >&2; exit 1; }; done; }
+listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+# This session's own two programs, by program, port and a mark with the session's folder; never another session's.
+ours() {
+  ps -axo pid=,command= | MARK="$ROOT/scripts/browser-filter.py $FPORT $NET $D/." awk '$2 ~ /[Pp]ython[0-9.]*$/ && index($0, ENVIRON["MARK"]) { print $1 }'
+  for p in $(pgrep -f "/obscura-[0-9.]+ mcp --http --port $PORT "); do ps -Eww -o command= -p "$p" | grep -qF " LOKAL_BROWSER=$D/." && echo "$p"; done
+}
+stop() {
+  ours | xargs kill 2>/dev/null
+  for _ in $(seq 1 20); do [ -z "$(ours)" ] && break; sleep 0.25; done
+  ours | xargs kill -9 2>/dev/null
+  no_links
+  rm -rf "$D" "$D.log"
+}
 
 case "$cmd" in
   start)
-    [ -x "$CHROME" ] || { echo "Google Chrome not found at $CHROME" >&2; exit 1; }
-    # Refuse if anything already holds the CDP port: a stray or non-Tor Chrome must never be adopted as ours.
-    if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-      what="Tor browser"; [ "$MODE" = --open ] && what="browser"
-      echo "port $PORT is already in use; stop that process before starting the $what" >&2; exit 1
-    fi
-    # This runs outside the sandbox and SCRATCH is agent-writable: never follow a link the agent planted.
-    for f in "$(dirname "$SCRATCH")" "$SCRATCH"; do [ -L "$f" ] && { echo "refusing: $f is a symlink" >&2; exit 1; }; done
-    # Fresh profile each session, so cookies do not link one Tor exit to the next; rm drops planted links, never targets.
-    rm -rf "$SCRATCH/$DIR" "$SCRATCH/$DIR.log" "$SCRATCH/$DIR.pid"
-    mkdir -p "$SCRATCH/$DIR"
+    [ -x "$BIN" ] || { echo "The browser is missing. Install it with: \"$ROOT/scripts/tor-browser\" install" >&2; exit 1; }
+    # Never adopt whatever else holds a port: it may be another session's, or lead out without Tor.
+    for p in $PORT $FPORT; do listening "$p" && { echo "port $p is already in use; stop that process before starting the browser" >&2; exit 1; }; done
+    no_links
+    # Fresh each session, so nothing links one Tor exit to the next; rm drops planted links, never targets.
+    rm -rf "$D" "$D.log"
+    mkdir -p "$SCRATCH" && mkdir "$D" || exit 1
     set -C  # noclobber: a log link the agent plants after the rm makes the redirect fail, never write through it
-    # The --disable flags stop Chrome fetching 144 MB for every fresh profile; the cost is no Safe Browsing lists.
-    sandbox-exec -f "$PROFILE" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} -D SCRATCH="$SCRATCH" -D HOME="$HOME" \
-      "$CHROME" --headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain \
-      --disable-component-update --disable-background-networking --disable-features=OptimizationGuideModelDownloading,OptimizationHints \
-      ${NETFLAGS[@]+"${NETFLAGS[@]}"} --remote-debugging-port="$PORT" \
-      --user-data-dir="$SCRATCH/$DIR" about:blank >"$SCRATCH/$DIR.log" 2>&1 &
-    pid=$!   # no pid file: the agent could link it to any file and stop must not trust it anyway
-    for _ in $(seq 1 30); do
-      kill -0 "$pid" 2>/dev/null || break   # our Chrome exited; don't adopt whatever else may answer
-      if curl -s -m2 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1; then
-        echo "http://127.0.0.1:$PORT"; exit 0
-      fi
-      sleep 0.5
+    exec 3>"$D.log" || exit 1
+    # /usr/bin/python3 is a stub that needs the temp folder, which the sandbox closes; this is the program behind it.
+    PY=$(/usr/bin/python3 -c 'import sys; print(sys.executable)') || exit 1
+    sandbox-exec "${FILTER_SB[@]}" -D OUT=9050 -D BIN="$ROOT/scripts/browser-filter.py" -D SCRATCH="$D" -D HOME="$HOME" \
+      "$PY" -I "$ROOT/scripts/browser-filter.py" "$FPORT" "$NET" "$D/." <"$ROOT/scripts/trackers/hosts" >&3 2>&3 &
+    filter=$!
+    # A clean environment: nothing of the user's shell (tokens, proxies) reaches a program that opens strangers' pages.
+    (cd "$D" && exec env -i PATH=/usr/bin:/bin HOME="$D" TMPDIR="$D" LOKAL_BROWSER="$D/." \
+      sandbox-exec -f "$ROOT/scripts/browser.sb" -D OUT="$FPORT" -D BIN="$BIN" -D SCRATCH="$D" -D HOME="$HOME" \
+      "$BIN" mcp --http --port "$PORT" --stealth --proxy "socks5h://127.0.0.1:$FPORT" ${NETFLAGS[@]+"${NETFLAGS[@]}"}) >&3 2>&3 </dev/null &
+    browser=$!
+    for _ in $(seq 1 60); do
+      kill -0 "$filter" 2>/dev/null && kill -0 "$browser" 2>/dev/null || break   # one exited; don't adopt whatever else may answer
+      if listening "$PORT" && listening "$FPORT"; then echo "http://127.0.0.1:$PORT/mcp"; exit 0; fi
+      sleep 0.25
     done
-    echo "Chrome did not open its debug port; see $SCRATCH/$DIR.log" >&2
-    kill "$pid" 2>/dev/null; exit 1 ;;
-  stop)
-    # Match on our own launch flag, fixed-string (pgrep -f takes a regex; project names may hold ( or +).
-    # Trailing space: our launch line always has about:blank after the flag, so chrome never matches chrome-open.
-    # The second grep keeps the first one's own command line out.
-    ours() { ps -axo pid=,command= | grep -F -- "--user-data-dir=$SCRATCH/$DIR " | grep -F "/Google Chrome" | awk '{print $1}'; }
-    ours | xargs kill 2>/dev/null
-    for _ in $(seq 1 20); do [ -z "$(ours)" ] && break; sleep 0.25; done
-    ours | xargs kill -9 2>/dev/null
-    # As in start: never delete through a link the agent planted.
-    for f in "$(dirname "$SCRATCH")" "$SCRATCH"; do [ -L "$f" ] && { echo "refusing: $f is a symlink" >&2; exit 1; }; done
-    rm -rf "$SCRATCH/$DIR" "$SCRATCH/$DIR.log"
-    exit 0 ;;
-  *)
-    echo "usage: tor-browser start|stop <scratch-dir> [--open]" >&2; exit 2 ;;
+    echo "The browser did not start: $(tail -n 3 "$D.log")" >&2
+    stop; exit 1 ;;
+  stop) stop; exit 0 ;;
+  *) usage ;;
 esac

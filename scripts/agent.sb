@@ -2,7 +2,8 @@
 (allow default)
 ; Params: ROOT (kit), UP (regex of ROOT's parent folders), HOME, PROJ (project folder, or /nonexistent-project in kit mode),
 ; KITW (ROOT in kit mode, /nonexistent-kit in project mode),
-; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user's temp and cache folders, HOME; kit mode: /nonexistent-*). Later rules win.
+; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user's temp and cache folders, HOME; kit mode: /nonexistent-*),
+; MARK (a made-up service name, new for each session: scripts/stop-leftovers finds the session's programs by it). Later rules win.
 ; Reads: your home folder and other drives are hidden; only the kit (or project), OpenCode's folders and the tools below show.
 (deny file-read* (subpath "/Users") (subpath "/Volumes"))
 ; Metadata (stat, no listing or contents) stays visible where path lookups walk: the kit's parent folders
@@ -120,11 +121,13 @@
 ; Unix sockets lead to unsandboxed services (Docker, ssh-agent); only name resolution stays open.
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
-; The Tor browser (CDP on 9222) belongs to a Tor session: an open-mode agent must not drive it.
-(deny network-outbound (remote ip "*:9222"))
+; The Tor browser (9222) and its filter (9224) belong to a Tor session: an open-mode agent must not use them.
+(deny network-outbound (remote ip "*:9222") (remote ip "*:9224"))
 ; ego lite runs every ego-browser script in its own unsandboxed Node (full disk, shell), so the agent must not reach it:
 ; the Mach lookup is the wall (a copied binary still needs it); the exec deny fails fast instead of hanging.
 (deny mach-lookup (global-name-prefix "com.citrolabs."))
 (deny process-exec
   (subpath (string-append (param "HOME") "/.local/share/ego"))
   (subpath "/Applications/ego lite.app"))
+; No such service exists: this refusal tells the session's programs from all others when it closes.
+(deny mach-lookup (global-name (param "MARK")))

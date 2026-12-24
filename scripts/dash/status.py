@@ -1,9 +1,11 @@
-"""Status probes for the dashboard. Stdlib only. Every probe returns within about 2 s and never raises."""
+"""Status probes for the dashboard. Stdlib only. Every probe returns within about 2 s (updates: 5 s) and never raises."""
 import os, re, shutil, subprocess, urllib.error, urllib.request
+from dash import state
 
 KIT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EGO_APP = "/Applications/ego lite.app"
 BASE = "http://127.0.0.1:8080"
+CHANGELOG = "https://raw.githubusercontent.com/BananaStems/lokal/stable/CHANGELOG.md"  # the repo and branch install.sh uses
 # Per-call timeouts; each probe's calls sum to at most 1.8 s so the 2 s budget holds.
 T_TOR, T_LOCAL, T_VER, T_FETCH = 0.9, 0.35, 0.9, 0.9
 
@@ -78,6 +80,15 @@ def machine(run=subprocess.run, ego_app=EGO_APP):
     return {"ram_used_gb": gb(used), "ram_total_gb": gb(int(mem) if mem.strip().isdigit() else 0),
             "gpu_limit_mb": int(gpu.strip() or 0) if gpu.strip().isdigit() else 0,
             "disk_free_gb": round(disk, 1), "ego": ego}
+
+
+def updates(mine, run=subprocess.run):
+    """The public versions newer than mine[0], newest first; [] also when GitHub cannot be reached.
+    curl, since a python.org Python has no certificates and would fail here in silence."""
+    if not mine:
+        return []
+    code, text = _out(run, ["curl", "-fsS", "--max-time", "5", CHANGELOG], 6)
+    return [v for v in state.versions(text) if v[0] > mine[0][0]] if code == 0 else []
 
 
 def version_warning(run=subprocess.run, tested_path=os.path.join(KIT, "scripts", "tested-versions")):

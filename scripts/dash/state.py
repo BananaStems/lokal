@@ -1,8 +1,9 @@
 """Dashboard state and hand-off. Stdlib only, no curses, so it is unit-testable."""
-import os, re, shutil, subprocess
+import os, re, shutil, stat, subprocess
 
 KIT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 BACKUP_NOTE = os.path.expanduser("~/Library/Application Support/Lokal/backup-folder")
+NGROK_TOKEN = os.path.join(os.path.dirname(BACKUP_NOTE), "ngrok-token")  # agent.sh reads it; the sandbox hides it from the agent
 OWN = {"brain", "output", ".sessions"}  # the project's own folders: a source never merges into them
 
 
@@ -80,6 +81,29 @@ def last_backup_folder():
         return ""
 
 
+def save_ngrok_token(typed):
+    """Save the token, or delete it for "remove". Takes ngrok's own `ngrok config add-authtoken <token>` line too. The error never repeats what was typed."""
+    token = (typed.split() or [""])[-1]
+    if token == "remove":
+        if os.path.exists(NGROK_TOKEN):
+            os.unlink(NGROK_TOKEN)
+        return
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,}", token):
+        raise ValueError("That is not an ngrok token. Copy it again from dashboard.ngrok.com")
+    os.makedirs(os.path.dirname(NGROK_TOKEN), exist_ok=True)
+    new = NGROK_TOKEN + ".new"
+    if os.path.lexists(new):
+        os.unlink(new)  # left by a crash; an existing file would keep its own mode
+    try:
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(token + "\n")
+        os.replace(new, NGROK_TOKEN)
+    except OSError:
+        if os.path.lexists(new):
+            os.unlink(new)
+        raise
+
+
 def back_up(folder, kit=KIT):
     """Copy every project and brain to <folder>/Lokal backup, new and changed files only. Returns that path.
     Files deleted here stay in the backup. Left out: .sessions (chats, browser, Python packages), the model and links.
@@ -116,12 +140,62 @@ def list_projects(kit):
         return []
 
 
+def versions(text):
+    """CHANGELOG.md as [(number, title, notes)], in file order: newest first. The number is a tuple, so 1.10 is newer than 1.9."""
+    found = []
+    for line in text.splitlines():
+        m = re.match(r"## ((\d+(?:\.\d+)*).*)", line)
+        if m:
+            found.append((tuple(int(n) for n in m[2].split(".")), m[1].strip(), []))
+        elif found and line.strip():
+            found[-1][2].append(line.strip())
+    return found
+
+
+def history(kit):
+    """This copy's versions; the first one is the version it is."""
+    try:
+        with open(os.path.join(kit, "CHANGELOG.md"), encoding="utf-8") as f:
+            return versions(f.read())
+    except OSError:
+        return []
+
+
+def take_request(kit, name):
+    """What the sidebar asked for as (switch, on, chat), or None. Always deletes the file.
+    The AI can write it too, so anything but the one exact form is dropped, and no link is followed or pipe waited for."""
+    try:
+        folder = os.open(os.path.join(kit, "projects", name, ".sessions"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    text = ""
+    try:
+        try:
+            f = os.open("switch", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            try:
+                if stat.S_ISREG(os.fstat(f).st_mode):
+                    text = os.read(f, 100).decode("ascii")  # the longest request has 94
+            finally:
+                os.close(f)
+        finally:
+            os.unlink("switch", dir_fd=folder)
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(folder)
+    m = re.fullmatch(r"(tor|ngrok) (on|off) (new|ses_[A-Za-z0-9]{1,80})", text)
+    return (m[1], m[2] == "on", m[3]) if m else None
+
+
 class State:
     def __init__(self, projects, tor=False, perf=False):
         self.projects, self.tor, self.perf, self.selected = list(projects), tor, perf, 0
         # For the whole run of Lokal: performance mode is set up; Low Power Mode as it was before that ("<AC> <battery>");
         # Tor has been explained; the window has been asked to grow.
         self.kept, self.lpm, self.explained, self.widened = False, None, False, False
+        self.history, self.offered = [], False  # the versions up to this one; the update has been offered
+        # Also for the whole run: projects get the ngrok token; the chat list ("open" or "tor") a project keeps after a Tor switch in a chat.
+        self.ngrok, self.lists = True, {}
 
     def handle_key(self, key):
         last = max(len(self.projects) - 1, 0)
@@ -133,6 +207,7 @@ class State:
             self.selected = max(self.selected - 1, 0)
         elif key == "t":
             self.tor = not self.tor
+            self.lists.clear()  # back to the list of the mode chosen
         elif key == "p":
             self.perf = not self.perf
         elif key in ("\n", "\r", "KEY_ENTER"):
@@ -145,18 +220,27 @@ class State:
             return "stop-model"
         elif key == "b":
             return "back-up"
+        elif key == "u":
+            return "update"
+        elif key == "k":
+            return "ngrok"
+        elif key == "v":
+            return "history"
         elif key == "o" and self.projects:
             return "output"
         return None
 
 
-def start_command(s, kit):
-    """argv and env overrides for scripts/start.sh."""
+def start_command(s, kit, chat=""):
+    """argv and env overrides for scripts/start.sh. chat: "" for the last one, "new" for the start screen, or a chat's id."""
     if not s.projects:
         raise ValueError("no project to start")
-    argv = [os.path.join(kit, "scripts", "start.sh"), "projects/" + s.projects[s.selected]]
+    name = s.projects[s.selected]
+    argv = [os.path.join(kit, "scripts", "start.sh"), "projects/" + name]
     perf = ("kept" if s.kept else "y") if s.perf else "n"
-    return argv, {"START_TOR": "y" if s.tor else "n", "START_PERF": perf, "LOKAL_UI": "1"}
+    return argv, {"START_TOR": "y" if s.tor else "n", "START_PERF": perf, "LOKAL_UI": "1",
+                  "LOKAL_SWITCH": os.path.join(kit, "projects", name, ".sessions", "switch"), "LOKAL_CHAT": chat,
+                  "LOKAL_LIST": s.lists.get(name, ""), "LOKAL_NGROK": "on" if s.ngrok else "off"}
 
 
 def fits(cols, rows):

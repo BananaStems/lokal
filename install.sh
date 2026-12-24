@@ -2,7 +2,7 @@
 # Lokal installer. The release export replaces the repo placeholder below with owner/repo.
 # Runs as `curl -fsSL <raw url>/install.sh | bash`: bash reads this file from stdin, so prompts read /dev/tty,
 # and the only top-level command is the final `main "$@"` (a cut-off download defines functions and runs nothing).
-# Test knobs: INSTALL_DRYRUN=1, INSTALL_DIR, INSTALL_DESKTOP, INSTALL_TORRC, INSTALL_APPS, INSTALL_ARCH,
+# Test knobs: INSTALL_DRYRUN=1, INSTALL_DIR, INSTALL_DESKTOP, INSTALL_TORRC, INSTALL_ARCH,
 # INSTALL_MACOS, INSTALL_MEM_GB, INSTALL_FREE_GB, INSTALL_ANSWERS="redteam=n update=y".
 set -euo pipefail
 REPO=BananaStems/lokal
@@ -119,8 +119,6 @@ version_table() {
   printf '  %-12s %-18s %-10s %-10s %s\n' Homebrew "${row:--}" - - "updates itself"
   row=""; if xcode-select -p >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then row=$(/usr/bin/python3 --version 2>/dev/null | awk '{print $2}' || true); fi
   printf '  %-12s %-18s %-10s %-10s %s\n' Python "${row:--}" - - "shown only, never installed"
-  row=$(defaults read "$APPS/Google Chrome.app/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)
-  printf '  %-12s %-18s %-10s %-10s %s\n' Chrome "${row:--}" - - "updates itself"
 }
 
 # torrc_missing <torrc>: the control-port lines from the kit that the file lacks.
@@ -279,7 +277,7 @@ main() {
   INSTALL_DIR=${INSTALL_DIR:-$HOME/Lokal}
   case $INSTALL_DIR in "~"*) INSTALL_DIR=$HOME${INSTALL_DIR#"~"};; /*) ;; *) INSTALL_DIR=$PWD/$INSTALL_DIR;; esac
   INSTALL_DIR=${INSTALL_DIR%/}
-  local DESKTOP=${INSTALL_DESKTOP:-$HOME/Desktop} APPS=${INSTALL_APPS:-/Applications} REDTEAM=n UPD=n
+  local DESKTOP=${INSTALL_DESKTOP:-$HOME/Desktop} REDTEAM=n UPD=n
   local BREW PREFIX HF TORRC M q m src
   if dry; then say "Lokal installer (dry run: nothing will change)"; else say "Lokal installer"; fi
   if ! dry && [ "${REPO#@}" != "$REPO" ]; then die "This copy of install.sh was not exported from a release. Use the one-line installer."; fi
@@ -320,7 +318,6 @@ main() {
     elif [ -n "$MISSING" ]; then die "Lokal cannot run without:$MISSING. Install them (brew install$MISSING) and run this installer again."
     else say "  updates skipped"; fi
   fi
-  if [ -d "$APPS/Google Chrome.app" ]; then already "Google Chrome"; else run "${BREW:-$PREFIX/bin/brew}" install --cask google-chrome; fi
 
   step 5 "Get the kit"
   if [ -d "$INSTALL_DIR/.git" ]; then
@@ -331,10 +328,9 @@ main() {
     if [ -d "$INSTALL_DIR/$q" ]; then already "$q/"; else run mkdir -p "$INSTALL_DIR/$q"; fi
   done
 
-  step 6 "Node packages"
-  if [ -f "$INSTALL_DIR/node_modules/.package-lock.json" ] && [ ! "$INSTALL_DIR/package-lock.json" -nt "$INSTALL_DIR/node_modules/.package-lock.json" ]; then already "node_modules"; else
-    if dry; then say "  would run npm ci in \"$INSTALL_DIR\""; else (cd "$INSTALL_DIR" && npm ci --no-audit --no-fund); fi
-  fi
+  step 6 "Browser for the AI (about 71 MB)"
+  if dry; then say "  would download Obscura, if this Mac lacks the version Lokal uses"
+  else "$INSTALL_DIR/scripts/tor-browser" install || say "  Lokal works without it, but the AI cannot open web pages. Run the same line again to retry."; fi
 
   step 7 "Tor"
   TORRC=${INSTALL_TORRC:-$PREFIX/etc/tor/torrc}

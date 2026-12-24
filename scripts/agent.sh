@@ -24,15 +24,20 @@ set -- "${ARGS[@]}"
 if [ "$FRESH" = 1 ]; then exec "$TOR_CHECK" newnym; fi
 
 # One EXIT trap from here on, so every early exit below still restores Low Power Mode; each browser started later adds its stop.
-STOP_TOR=0; STOP_OPEN=0; TITLE_PID=""
+STOP_TOR=0; STOP_OPEN=0; TITLE_PID=""; MARK=""; LEFT=0
 on_exit() {
   [ -z "$TITLE_PID" ] || { kill "$TITLE_PID"; wait "$TITLE_PID"; } 2>/dev/null
+  # Test servers, tunnels and the like: left running, they would go on in the old mode after a switch.
+  # shortcut: a session ended by kill -9 skips this; when that happens in practice, save the mark in a file and stop it at the next start.
+  # Its own streams: Python does not start on those of a window that was closed. The trap: neither that nor Ctrl-C ends it half way.
+  local said; [ -z "$MARK" ] || said=$(trap '' HUP INT; exec "$ROOT/scripts/stop-leftovers" "$MARK" </dev/null 2>&1) || { LEFT=1; echo "$said" >&2; }
   [ "$STOP_TOR" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" >/dev/null 2>&1
   [ "$STOP_OPEN" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" --open >/dev/null 2>&1
   # Last: this may wait for a password, and the browsers must be gone by then.
   [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
   [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
   [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
+  [ "$LEFT" = 0 ] || exit 1   # the launcher shows the reason and does not switch
   return 0
 }
 trap on_exit EXIT
@@ -44,17 +49,22 @@ ego_running() {
 }
 
 # local.env CTX (the model's context size) goes into OPENCODE_CONFIG_CONTENT as a providers override; digits only.
-LOCAL_ENV="${LOCAL_ENV:-$ROOT/local.env}"; PROV=""; SEC=""
+LOCAL_ENV="${LOCAL_ENV:-$ROOT/local.env}"; SEC=""
+# The browser's tools, on this mode's port (scripts/tor-browser).
+PORT=9223; [ "$TOR" = 1 ] && PORT=9222
+PROV="\"mcp\":{\"servers\":{\"obscura\":{\"type\":\"remote\",\"url\":\"http://127.0.0.1:$PORT/mcp\"}}}"
 if [ -f "$LOCAL_ENV" ]; then
   CTX=$(grep -E '^CTX=' "$LOCAL_ENV" | tail -1); CTX=${CTX#CTX=}  # parsed, never sourced
   case "$CTX" in
     "") ;;
     0*|*[!0-9]*) echo "ignoring CTX in $LOCAL_ENV: it must be a number without leading zeros" >&2 ;;
-    *) PROV="\"providers\":{\"llamacpp\":{\"models\":{\"qwen4-heretic\":{\"limit\":{\"context\":$CTX}}}}}" ;;
+    *) PROV="$PROV,\"providers\":{\"llamacpp\":{\"models\":{\"qwen4-heretic\":{\"limit\":{\"context\":$CTX}}}}}" ;;
   esac
 fi
 
+unset NGROK_AUTHTOKEN   # one set in the user's own shell is not for the agent
 SEG=""; [ "$TOR" = 1 ] && SEG=/tor   # Tor sessions live under .sessions/tor so turning Tor off never resumes one (and vice versa)
+case "${LOKAL_LIST:-}" in open) SEG="" ;; tor) SEG=/tor ;; esac   # after a switch the chat goes on in the list it began in
 if [[ "${1:-}" == projects/* || ( -d "${1:-}" && "$(cd "$1" && pwd -P)/" == "$ROOT/projects/"?* ) ]]; then
   "$ROOT/scripts/new-project.sh" "$1" || exit $?
   PROJ=$(cd "$1" && pwd -P); shift
@@ -66,9 +76,13 @@ if [[ "${1:-}" == projects/* || ( -d "${1:-}" && "$(cd "$1" && pwd -P)/" == "$RO
   mkdir -p "$TMPDIR"
   # opencode.jsonc hides the security skills; this later rule shows them, in security projects only.
   case "${PROJ##*/}" in *pentest*)
-    SEC=-pentest; PROV="${PROV:+$PROV,}\"permissions\":[{\"action\":\"skill\",\"resource\":\"offensive-*\",\"effect\":\"allow\"}]" ;;
+    SEC=-pentest; PROV="$PROV,\"permissions\":[{\"action\":\"skill\",\"resource\":\"offensive-*\",\"effect\":\"allow\"}]" ;;
   esac
-  [ -z "$PROV" ] || export OPENCODE_CONFIG_CONTENT="{$PROV}"
+  export OPENCODE_CONFIG_CONTENT="{$PROV}"
+  # Saved with K in the launcher; LOKAL_NGROK=off (ngrok turned off in the chat) keeps it from the session. Never print it.
+  NGROK_FILE="$HOME/Library/Application Support/Lokal/ngrok-token"
+  if [ "${LOKAL_NGROK:-}" != off ] && [ -s "$NGROK_FILE" ]; then NGROK_AUTHTOKEN=$(cat "$NGROK_FILE") && export NGROK_AUTHTOKEN; fi
+  [ "$TOR" = 0 ] || export LOKAL_NGROK_CONFIG="$ROOT/scripts/project-tor/ngrok.yml"   # sends ngrok through Tor
   CFGDIR="$ROOT/scripts/project"; CFGDIR_TOR="$ROOT/scripts/project-tor"; SCRATCH="$PROJ/.sessions$SEG/tmp"
   KITW=/nonexistent-kit PTMP=/private/tmp UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)/.." && pwd -P) OCHOME=$HOME
 else
@@ -76,7 +90,7 @@ else
   # Kit config by variable; folder discovery is off, so no .opencode/.agents/.claude folder above the kit is read.
   # With discovery off, OpenCode no longer walks up to the root AGENTS.md, so name it. One JSON object: later keys go in here.
   case "$ROOT" in *[\"\\]*) echo "refusing to start: the kit path contains a quote or backslash: $ROOT" >&2; exit 1 ;; esac
-  CONTENT="{\"instructions\":[\"$ROOT/AGENTS.md\"]${PROV:+,$PROV}}"
+  CONTENT="{\"instructions\":[\"$ROOT/AGENTS.md\"],$PROV}"
   export OPENCODE_CONFIG="$ROOT/opencode.jsonc" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_CONFIG_CONTENT="$CONTENT" \
     XDG_DATA_HOME="$ROOT/.sessions$SEG/data" XDG_STATE_HOME="$ROOT/.sessions$SEG/state" XDG_CACHE_HOME="$ROOT/.sessions$SEG/cache"
   PROJ=/nonexistent-project KITW=$ROOT PTMP=/nonexistent-ptmp UTMP=/nonexistent-utmp OCHOME=/nonexistent-ochome
@@ -86,7 +100,6 @@ PROFILE="$ROOT/scripts/agent.sb"; PROFILE_ARGS=()
 export OPENCODE_DISABLE_MODELS_FETCH=1   # else every start contacts OpenCode's maker for a model list the kit never uses
 export OPENCODE_DISABLE_AUTOUPDATE=1   # Homebrew updates it, through the installer; the sandbox would refuse anyway
 export OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["-opencode.sidebar.context"]}'   # Lokal's sidebar has its own context bar
-export NODE_PATH="$ROOT/node_modules"   # puppeteer-core for the headless browser, in both modes
 export PIP_CACHE_DIR="${SCRATCH%/tmp}/cache/pip"   # pip ignores XDG on macOS; ~/Library/Caches is outside the sandbox
 if [ "$TOR" = 1 ]; then
   NET=tor
@@ -98,7 +111,7 @@ if [ "$TOR" = 1 ]; then
   PROFILE="$ROOT/scripts/agent-tor.sb"; PROFILE_ARGS=(-D BASE="$ROOT/scripts/agent.sb")
 else
   NET=open
-  # Open mode browses with its own confined headless Chrome; agent.sb walls ego lite off (it runs scripts unsandboxed).
+  # Open mode browses with its own confined browser; agent.sb walls ego lite off (it runs scripts unsandboxed).
   export OPENCODE_CONFIG_DIR="$CFGDIR"               # its AGENTS.md stops the ~/.claude/CLAUDE.md fallback
 fi
 
@@ -107,7 +120,7 @@ if [ -n "${AGENT_DRYRUN:-}" ]; then
   if [ "$TOR" = 1 ]; then echo BROWSER=tor; else echo BROWSER=open; fi
   echo "OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR"
   echo "XDG_DATA_HOME=${XDG_DATA_HOME:-}"
-  echo "NODE_PATH=$NODE_PATH"
+  if [ -z "${NGROK_AUTHTOKEN:-}" ]; then echo NGROK=off; elif [ "$TOR" = 1 ]; then echo NGROK=tor; else echo NGROK=on; fi
   echo "PIP_CACHE_DIR=$PIP_CACHE_DIR"
   echo "would run: env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop"
   echo "OPENCODE_DISABLE_PROJECT_CONFIG=${OPENCODE_DISABLE_PROJECT_CONFIG:-}"; echo "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
@@ -139,5 +152,6 @@ else
 fi
 export LOKAL_START="$(basename "$OPENCODE_CONFIG_DIR")$SEC.bin"   # the saved start of this mode: scripts/session-start
 [ "${AGENT_PERF:-}" = 1 ] && { caffeinate -i -w $$ >/dev/null 2>&1 & }
+MARK=lokal.session.$(uuidgen)
 sandbox-exec -f "$PROFILE" "${PROFILE_ARGS[@]}" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" \
-  -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" opencode --standalone "$@"
+  -D PTMP="$PTMP" -D UTMP="$UTMP" -D OCHOME="$OCHOME" -D MARK="$MARK" opencode --standalone "$@"

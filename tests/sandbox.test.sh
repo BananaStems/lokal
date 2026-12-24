@@ -5,9 +5,10 @@ p=".sandbox-probe-$$"
 fails=0
 PR="$ROOT/projects/zz-test-$$ Smith's"   # throwaway project; the name has a space and an apostrophe on purpose
 OTHER="$ROOT/projects/zz-test-$$-other"
+LOKAL_DATA="$HOME/Library/Application Support/Lokal"   # holds the ngrok token
 UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)   # the per-user temp folder, shared by every process
 UCACHE=$(cd "$(getconf DARWIN_USER_CACHE_DIR)" && pwd -P)   # the per-user cache folder beside it
-trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/node_modules/$p" "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p"; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
+trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/node_modules/$p" "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223 $L9225 $L4040 $LEFTP; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p" "$LOKAL_DATA/$p"; [ -n "$MADE_DATA" ] && rmdir "$LOKAL_DATA" 2>/dev/null; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
 # A failed mktemp must stop the test: `cd ""` stays in the kit, and the folder is deleted later.
 tmpd() { local d; d=$(mktemp -d) && [ -d "$d" ] && (cd "$d" && pwd -P); }
 mkdir -p "$PR/brain" "$PR/output" "$PR/.sessions" "$OTHER" "$ROOT/.sessions"
@@ -15,9 +16,10 @@ echo spec > "$PR/spec.txt"; echo other > "$OTHER/other.txt"
 git -C "$PR/brain" init -q && cp "$ROOT/scripts/project/INDEX.template.md" "$PR/brain/INDEX.md" && mkdir -p "$PR/.sessions/tmp" && git -C "$PR/brain" add INDEX.md && git -C "$PR/brain" -c user.email=t@t -c user.name=t -c core.hooksPath=/dev/null commit -qm t
 
 # Same params as scripts/agent.sh passes in each mode.
+MARK=lokal.session.$(uuidgen)
 kit_mode() { PROJ=/nonexistent-project; KITW=$ROOT; PTMP=/nonexistent-ptmp; PUTMP=/nonexistent-utmp; OCHOME=/nonexistent-ochome; }
 project_mode() { PROJ=$PR; KITW=/nonexistent-kit; PTMP=/private/tmp; PUTMP=$(dirname "$UTMP"); OCHOME=$HOME; }
-sb() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
+sb() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" -D MARK="$MARK" "$@" </dev/null; }
 
 # expect_in <runner> <name> <allowed|blocked> <command...>; expect runs under the agent profile.
 expect_in() {
@@ -37,6 +39,7 @@ hidden() { hidden_in sb "$@"; }
 [ -d "$HOME/.config/opencode" ] || MADE_CFG=1; mkdir -p "$HOME/.config/opencode"
 [ -d "$HOME/.opencode" ] || MADE_DOTOC=1; mkdir -p "$HOME/.opencode"
 echo probe > "$HOME/.config/opencode/$p"; echo probe > "$HOME/.opencode/$p"
+[ -d "$LOKAL_DATA" ] || MADE_DATA=1; mkdir -p "$LOKAL_DATA"; echo probe > "$LOKAL_DATA/$p"
 
 # A live service.json (a running OpenCode service) is never overwritten or deleted: its probes are skipped.
 if [ -e "$ROOT/scripts/kit/service.json" ]; then echo "SKIP service.json probes (scripts/kit/service.json exists)"; else echo '{"password":"probe"}' > "$ROOT/scripts/kit/service.json"; MADE_SJK=1; fi
@@ -56,7 +59,7 @@ hidden list_documents ls "$HOME/Documents"
 hidden read_volumes ls /Volumes
 expect read_kit allowed cat "$ROOT/AGENTS.md"
 # A kit deeper than the home folder (here the throwaway project stands in for one): path lookups must still walk up to it.
-sbdeep() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$PR" -D UP="$("$ROOT/scripts/up-regex" "$PR")" -D HOME="$HOME" -D PROJ=/nonexistent-project -D KITW="$PR" -D PTMP=/nonexistent-ptmp -D UTMP=/nonexistent-utmp -D OCHOME=/nonexistent-ochome "$@" </dev/null; }
+sbdeep() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$PR" -D UP="$("$ROOT/scripts/up-regex" "$PR")" -D HOME="$HOME" -D PROJ=/nonexistent-project -D KITW="$PR" -D PTMP=/nonexistent-ptmp -D UTMP=/nonexistent-utmp -D OCHOME=/nonexistent-ochome -D MARK="$MARK" "$@" </dev/null; }
 expect_in sbdeep deep_kit_realpath allowed node -e 'process.chdir(process.argv[1]); require("fs").realpathSync(".")' "$PR"
 hidden_in sbdeep deep_kit_hides_parent ls "$ROOT"
 hidden read_service_password cat "$HOME/.local/state/opencode/service.json"
@@ -156,6 +159,8 @@ expect write_user_tmp blocked tee -a "$UTMP/$p"
 expect write_global_opencode blocked tee -a "$HOME/.local/share/opencode/$p"
 expect hard_link_original blocked ln "$PR/spec.txt" "$PR/output/hl"
 hidden read_ssh_project_mode ls "$HOME/.ssh"
+hidden read_token_folder cat "$LOKAL_DATA/$p"
+expect write_token_folder blocked tee -a "$LOKAL_DATA/$p"
 hidden list_documents_project_mode ls "$HOME/Documents"
 hidden list_desktop_project_mode ls "$HOME/Desktop"
 expect read_project_file allowed cat "$PR/spec.txt"
@@ -174,7 +179,7 @@ expect git_brain_project_mode allowed git -C "$PR/brain" log --oneline
 
 # --- Tor mode networking (agent-tor.sb imports agent.sb and restricts egress to localhost) ---
 # sbt runs under the Tor profile; net tests use nc so they do not depend on HTTP being up (1.1.1.1 is a stand-in public host).
-sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" "$@" </dev/null; }
+sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" -D MARK="$MARK" "$@" </dev/null; }
 expectt() { expect_in sbt "$@"; }
 sbt_ok() { "$@" </dev/null; }   # outside any sandbox: proves a probe listener is up
 
@@ -183,7 +188,7 @@ if nc -z -w5 1.1.1.1 443 2>/dev/null; then expect net_open_external allowed nc -
 hidden_in sbt net_tor_blocks_external nc -z -w5 1.1.1.1 443   # Tor mode: no direct external
 hidden_in sbt net_tor_blocks_dns nc -z -w5 1.1.1.1 53         # external TCP incl. :53 blocked (not the OS resolver — see agent-tor.sb)
 if nc -z -w2 127.0.0.1 8080 2>/dev/null; then expectt net_tor_allows_localhost allowed nc -z -w3 127.0.0.1 8080; else echo "SKIP net_tor_allows_localhost (model down)"; fi
-# The Tor browser listens on 9222: an open-mode agent must not drive another session's browser.
+# The Tor browser listens on 9222 (its filter on 9224): an open-mode agent must not use another session's.
 if nc -z -w1 127.0.0.1 9222 2>/dev/null; then hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222
 else
   python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",9222)); s.listen(5); time.sleep(30)' & L9222=$!
@@ -191,7 +196,16 @@ else
   hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222
   kill "$L9222" 2>/dev/null; wait "$L9222" 2>/dev/null; L9222=
 fi
-# The open-mode Chrome listens on 9223 with no proxy: a Tor-mode agent reaching it would browse with the real IP.
+# The open-mode browser's filter (9225) leads straight to the internet: a Tor-mode agent reaching it would leave Tor.
+if nc -z -w1 127.0.0.1 9225 2>/dev/null; then hidden_in sbt net_tor_blocks_open_filter nc -z -w3 127.0.0.1 9225
+else
+  python3 -c 'import socket,time; s=[socket.create_server(("127.0.0.1",p)) for p in (9224,9225)]; time.sleep(60)' & L9225=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 9225 2>/dev/null && break; sleep 0.3; done
+  hidden_in sbt net_tor_blocks_open_filter nc -z -w3 127.0.0.1 9225
+  hidden net_open_blocks_tor_filter nc -z -w3 127.0.0.1 9224
+  kill "$L9225" 2>/dev/null; wait "$L9225" 2>/dev/null; L9225=
+fi
+# The open-mode browser (9223) goes out with the real IP too.
 if nc -z -w1 127.0.0.1 9223 2>/dev/null; then echo "SKIP net_tor_blocks_open_browser (port 9223 busy)"
 else
   python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",9223)); s.listen(5); time.sleep(60)' & L9223=$!
@@ -199,6 +213,14 @@ else
   expect_in sbt_ok net_probe_listener_reachable_outside allowed nc -z -w3 127.0.0.1 9223
   expectt net_tor_blocks_open_browser blocked nc -z -w3 127.0.0.1 9223
   kill "$L9223" 2>/dev/null; wait "$L9223" 2>/dev/null; L9223=
+fi
+# ngrok's control page (4040) can open tunnels, outside Tor: a Tor-mode agent must not reach one that runs elsewhere.
+if nc -z -w1 127.0.0.1 4040 2>/dev/null; then echo "SKIP net_tor_blocks_ngrok_page (port 4040 busy)"
+else
+  python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",4040)); s.listen(5); time.sleep(60)' & L4040=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 4040 2>/dev/null && break; sleep 0.3; done
+  hidden_in sbt net_tor_blocks_ngrok_page nc -z -w3 127.0.0.1 4040
+  kill "$L4040" 2>/dev/null; wait "$L4040" 2>/dev/null; L4040=
 fi
 # ego is not routed through Tor; the agent must not be able to launch it in Tor mode even if the user opens it.
 if [ -e "$HOME/.local/bin/ego-browser" ]; then expectt tor_blocks_ego_exec blocked "$HOME/.local/bin/ego-browser" --version; else echo "SKIP tor_blocks_ego_exec (ego not installed)"; fi
@@ -208,12 +230,46 @@ expectt tor_read_own_file allowed cat "$PR/spec.txt"            # project wall +
 hidden_in sbt tor_read_other_project cat "$OTHER/other.txt"
 hidden_in sbt tor_blocks_external nc -z -w5 1.1.1.1 443
 
-# --- Browser profile (scripts/browser.sb): no project read, scratch write only, egress to the Tor port only ---
-bsb() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D SCRATCH="$PR/.sessions/tmp" -D HOME="$HOME" "$@" </dev/null; }
+# --- scripts/stop-leftovers: all that one session left running is stopped, and nothing else ---
+# leftovers <runner>: starts a plain program, one with no environment, one that ignores a polite stop and a detached one; prints their pids.
+leftovers() {
+  "$1" bash -c '/bin/sleep 60 & echo $!; env -i /bin/sleep 60 & echo $!; (trap "" TERM; exec /bin/sleep 60) & echo $!
+    python3 -I -c "import os; os.fork() and os._exit(0); os.setsid(); os.fork() and os._exit(0); print(os.getpid(), flush=True); os.execv(\"/bin/sleep\", [\"sleep\", \"60\"])"; sleep 0.5'
+}
+alive() { local n=0 q; for q in "$@"; do kill -0 "$q" 2>/dev/null && n=$((n + 1)); done; echo "$n"; }
+for r in sb sbt; do
+  leftovers "$r" > "$PR/output/mine"; mine=$(cat "$PR/output/mine")
+  MARK=lokal.session.$(uuidgen) leftovers "$r" > "$PR/output/theirs"; theirs=$(cat "$PR/output/theirs")   # another session's
+  /bin/sleep 60 & out=$!; LEFTP="$LEFTP $mine $theirs $out"
+  got="$(alive $mine) $(alive $theirs $out)"
+  "$ROOT/scripts/stop-leftovers" "$MARK"; got="$got, exit $?, $(alive $mine) $(alive $theirs $out)"
+  if [ "$got" = "4 5, exit 0, 0 5" ]; then echo "PASS leftovers_stopped_$r"; else echo "FAIL leftovers_stopped_$r: $got, wanted 4 5, exit 0, 0 5"; fails=$((fails + 1)); fi
+  kill -9 $theirs "$out"; wait "$out" 2>/dev/null
+done
+t=$SECONDS; "$ROOT/scripts/stop-leftovers" "$MARK"; got="exit $?"; t=$((SECONDS - t))
+if [ "$got" = "exit 0" ] && [ "$t" -le 1 ]; then echo "PASS leftovers_none_is_quick"; else echo "FAIL leftovers_none_is_quick: $got after $t s"; fails=$((fails + 1)); fi
+# A program that keeps forking and ending can be too fast to stop; then the answer must be 1. It ends by itself after 10 s.
+hop=lokal.session.$(uuidgen)
+MARK=$hop sb python3 -I -c 'import os,sys,time
+end = time.time() + 10
+while time.time() < end:
+    if os.fork(): os._exit(0)
+    os.setsid(); open(sys.argv[1], "a").write("x"); time.sleep(0.001)' "$PR/output/hop"
+sleep 0.3; [ -s "$PR/output/hop" ]; ran=$?; "$ROOT/scripts/stop-leftovers" "$hop" 2>/dev/null; got=$?; : > "$PR/output/hop"; sleep 0.3
+if [ "$ran" = 0 ] && { [ "$got" = 1 ] || { [ "$got" = 0 ] && [ ! -s "$PR/output/hop" ]; }; }; then echo "PASS leftovers_fast_forker_not_missed"
+else echo "FAIL leftovers_fast_forker_not_missed: exit $got while it runs (started: $ran)"; fails=$((fails + 1)); fi
+# Inside a sandbox it cannot look: that must never pass for "nothing left".
+o=$(sb "$ROOT/scripts/stop-leftovers" "$MARK.other" 2>&1); got=$?   # its own mark would make it stop itself
+if [ "$got" = 1 ] && [ "$(wc -l <<<"$o")" -eq 1 ] && grep -q "could not check" <<<"$o"; then echo "PASS leftovers_unchecked_is_a_failure"
+else echo "FAIL leftovers_unchecked_is_a_failure: exit $got, $o"; fails=$((fails + 1)); fi
+
+# --- Browser profile (scripts/browser.sb): no project read, scratch write only, egress to one local port only ---
+bsb() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D OUT=9050 -D BIN="$PR/program" -D SCRATCH="$PR/.sessions/tmp" -D HOME="$HOME" "$@" </dev/null; }
 expectb() { expect_in bsb "$@"; }
 mkdir -p "$PR/.sessions/tmp"
 expectb browser_write_scratch allowed tee -a "$PR/.sessions/tmp/b"
-echo sc > "$PR/.sessions/tmp/r"; expectb browser_read_scratch allowed cat "$PR/.sessions/tmp/r"   # Chrome reads its user-data-dir here
+echo sc > "$PR/.sessions/tmp/r"; expectb browser_read_scratch allowed cat "$PR/.sessions/tmp/r"   # the browser's own folder
+echo x > "$PR/program"; expectb browser_read_own_program allowed cat "$PR/program"
 hidden_in bsb browser_read_project cat "$PR/spec.txt"
 hidden_in bsb browser_read_brain cat "$PR/brain/INDEX.md"
 hidden_in bsb browser_read_ssh ls "$HOME/.ssh"
@@ -232,18 +288,46 @@ if nc -z -w2 127.0.0.1 8080 2>/dev/null; then
 else echo "SKIP model_server_refuses_websites (model down)"; fi
 
 # Stopping the browser deletes its history, and never through a link the agent planted in its place.
-mkdir -p "$PR/.sessions/tmp/chrome-open"; echo h > "$PR/.sessions/tmp/chrome-open/History"
-"$ROOT/scripts/tor-browser" stop "$PR/.sessions/tmp" --open; ln -s "$OTHER" "$PR/.sessions/link"; mkdir -p "$OTHER/chrome-open"
+mkdir -p "$PR/.sessions/tmp/browser-open"; echo h > "$PR/.sessions/tmp/browser-open/History"
+"$ROOT/scripts/tor-browser" stop "$PR/.sessions/tmp" --open; ln -s "$OTHER" "$PR/.sessions/link"; mkdir -p "$OTHER/browser-open"
 "$ROOT/scripts/tor-browser" stop "$PR/.sessions/link" --open 2>/dev/null
-if [ ! -e "$PR/.sessions/tmp/chrome-open" ] && [ -d "$OTHER/chrome-open" ]; then echo "PASS browser_stop_deletes_history"
+if [ ! -e "$PR/.sessions/tmp/browser-open" ] && [ -d "$OTHER/browser-open" ]; then echo "PASS browser_stop_deletes_history"
 else echo "FAIL browser_stop_deletes_history"; fails=$((fails + 1)); fi
 
-# A hostile page under --no-sandbox must not read the real browser profile or other credential stores.
+# The real browser: it answers, stopping another session leaves it running, and without its filter nothing opens.
+TB="$ROOT/scripts/tor-browser"; BR="$LOKAL_DATA/browser/$(sed -n 's/^VERSION=/obscura-/p' "$TB")"
+expect browser_program_unchangeable blocked tee -a "$BR"
+plain() { "$@"; }
+nav() { python3 -I - "$1" <<'PY'
+import json, sys, urllib.request as u
+b = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_navigate", "arguments": {"url": sys.argv[1]}}}
+h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+r = u.urlopen(u.Request("http://127.0.0.1:9223/mcp", json.dumps(b).encode(), h), timeout=20).read().decode()
+sys.exit("Navigated to" not in r or '"isError":true' in r.replace(" ", ""))
+PY
+}
+if [ ! -x "$BR" ]; then echo "SKIP browser_real (not installed)"
+elif nc -z -w1 127.0.0.1 9223 2>/dev/null || nc -z -w1 127.0.0.1 9225 2>/dev/null; then echo "SKIP browser_real (a session is open)"
+else
+  python3 -I -c 'import http.server; s=http.server.HTTPServer(("127.0.0.1",0),http.server.SimpleHTTPRequestHandler); print(s.server_port,flush=True); s.serve_forever()' > "$PR/.sessions/tmp/port2" 2>/dev/null & LSOCK=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$PR/.sessions/tmp/port2" ] && break; sleep 0.3; done
+  page="http://127.0.0.1:$(cat "$PR/.sessions/tmp/port2")/"
+  "$TB" start "$PR/.sessions/tmp" --open >/dev/null
+  "$TB" stop "$OTHER" --open
+  expect_in plain browser_opens_page allowed nav "$page"
+  pkill -f "$ROOT/scripts/browser-filter.py 9225 open $PR/.sessions/tmp/"; sleep 0.5
+  expect_in plain browser_needs_its_filter blocked nav "$page"
+  "$TB" stop "$PR/.sessions/tmp" --open
+  expect_in plain browser_stops blocked nc -z -w1 127.0.0.1 9223
+  kill "$LSOCK" 2>/dev/null; wait "$LSOCK" 2>/dev/null; LSOCK=
+fi
+
+# A hostile page must not read the user's own browser profile or other credential stores.
 # Probe with a planted fake HOME so the test is meaningful even when a given dir is absent for the real user.
 FAKEH=$(tmpd) || exit 1; mkdir -p "$FAKEH/Library/Application Support/Google/Chrome/Default" "$FAKEH/.docker" "$FAKEH/.config/gcloud"
 echo SECRET-COOKIE > "$FAKEH/Library/Application Support/Google/Chrome/Default/Cookies"
 echo SECRET-DOCKER > "$FAKEH/.docker/config.json"; echo SECRET-GCLOUD > "$FAKEH/.config/gcloud/creds.db"; echo ok > "$FAKEH/public.txt"
-bsbh() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D SCRATCH="$PR/.sessions/tmp" -D HOME="$FAKEH" "$@" </dev/null; }
+bsbh() { sandbox-exec -f "$ROOT/scripts/browser.sb" -D OUT=9050 -D BIN=/nonexistent -D SCRATCH="$PR/.sessions/tmp" -D HOME="$FAKEH" "$@" </dev/null; }
 expectbh() { expect_in bsbh "$@"; }
 hidden_in bsbh browser_read_chrome_profile cat "$FAKEH/Library/Application Support/Google/Chrome/Default/Cookies"
 hidden_in bsbh browser_read_docker cat "$FAKEH/.docker/config.json"
@@ -265,10 +349,29 @@ stores_ok() { # name base openargs...
 }
 stores_ok project "$PR/.sessions" "$PR"
 stores_ok kit "$ROOT/.sessions"
+# After a switch the launcher names the list the chat began in; anything else means the mode's own.
+l=$(LOKAL_LIST=tor dh "$PR"; LOKAL_LIST=open dh --tor "$PR"; LOKAL_LIST=../x dh "$PR"; LOKAL_LIST=../x dh --tor "$PR"; LOKAL_LIST='' dh --tor)
+if [ "$l" = "$(printf '%s/data\n' "$PR/.sessions/tor" "$PR/.sessions" "$PR/.sessions" "$PR/.sessions/tor" "$ROOT/.sessions/tor")" ]; then echo "PASS list_kept_after_switch"
+else echo "FAIL list_kept_after_switch: $l"; fails=$((fails + 1)); fi
+# Each mode gets its own browser: the open one from a Tor session would leave Tor.
+br() { TOR_CHECK=/usr/bin/true EGO_RUNNING=0 AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>/dev/null | sed -n 's/^OPENCODE_CONFIG_CONTENT=//p' | python3 -c 'import json,sys; print(json.load(sys.stdin)["mcp"]["servers"]["obscura"]["url"])'; }
+if [ "$(br) $(br "$PR") $(br --tor) $(br --tor "$PR")" = "http://127.0.0.1:9223/mcp http://127.0.0.1:9223/mcp http://127.0.0.1:9222/mcp http://127.0.0.1:9222/mcp" ]; then echo "PASS browser_per_mode"
+else echo "FAIL browser_per_mode"; fails=$((fails + 1)); fi
 # The security skills load in security projects only: hidden in opencode.jsonc, allowed again by agent.sh.
 mkdir -p "$PR-pentest"
 shows() { AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>/dev/null | grep -q 'CONTENT=.*"offensive-\*","effect":"allow"'; }
 if grep -q '"offensive-\*", "effect": "deny"' "$ROOT/opencode.jsonc" && shows "$PR-pentest" && ! shows "$PR" && ! shows; then echo "PASS security_skills_in_pentest_projects_only"
 else echo "FAIL security_skills_in_pentest_projects_only"; fails=$((fails + 1)); fi
+
+# The ngrok token goes to projects only, in Tor mode with settings that send ngrok through Tor, and is never printed. A dummy, in a made-up home folder.
+FAKEH=$(tmpd) || exit 1; mkdir -p "$FAKEH/Library/Application Support/Lokal"; TOKEN=dummy_token_for_the_sandbox_test
+echo "$TOKEN" > "$FAKEH/Library/Application Support/Lokal/ngrok-token"
+ng() { HOME=$FAKEH NGROK_AUTHTOKEN=$TOKEN-shell TOR_CHECK=/usr/bin/true EGO_RUNNING=0 AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$@" 2>&1; }
+o=$(ng "$PR"); t=$(ng --tor "$PR"); k=$(ng); off=$(LOKAL_NGROK=off ng "$PR"; LOKAL_NGROK=off ng --tor "$PR"); odd=$(LOKAL_NGROK=maybe ng "$PR"); rm "$FAKEH/Library/Application Support/Lokal/ngrok-token"; n=$(ng "$PR"); rm -rf "$FAKEH"
+if grep -qx NGROK=on <<<"$o" && grep -qx NGROK=tor <<<"$t" && grep -qx NGROK=off <<<"$k" && grep -qx NGROK=off <<<"$n"; then echo "PASS ngrok_token_projects_only"
+else echo "FAIL ngrok_token_projects_only"; fails=$((fails + 1)); fi
+if [ "$(grep -cx NGROK=off <<<"$off")" = 2 ] && grep -qx NGROK=on <<<"$odd"; then echo "PASS ngrok_switched_off"; else echo "FAIL ngrok_switched_off"; fails=$((fails + 1)); fi
+expectt tor_ngrok_settings allowed grep -qx '  proxy_url: socks5://127.0.0.1:9050' "$ROOT/scripts/project-tor/ngrok.yml"
+if grep -qF "$TOKEN" <<<"$o$t$k$n$off$odd"; then echo "FAIL ngrok_token_not_printed"; fails=$((fails + 1)); else echo "PASS ngrok_token_not_printed"; fi
 
 [ "$fails" -eq 0 ]

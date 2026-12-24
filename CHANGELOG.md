@@ -1,0 +1,36 @@
+# Version history
+
+Newest first. The top version is the one people are offered when they open Lokal.
+
+## 1.3 - 24/12/2026
+- Lokal checks for a new version when it opens, shows what is new and asks before it updates.
+- Press V for the version history.
+- New browser for the AI: Obscura replaces Chrome. It reports nothing to its maker, blocks known trackers, and opens some sites that turned Chrome away. Updating downloads about 71 MB. Your own Chrome is not touched.
+- Leaving a project brings you back to Lokal, so you can open another one.
+- The sidebar shows the project's goal, its status and how full the chat is.
+- Turn Tor and ngrok on or off inside a chat: click them in the sidebar, or type /tor or /ngrok. The same chat opens again in the new mode.
+- Everything the AI started in a project, such as a test server, now stops when you leave it or close the window.
+- Press B to back up your projects and their notes to another drive.
+- Press O to show a project's output in Finder.
+- Press K to save an ngrok token. Projects can then open a public tunnel when you ask, through Tor in Tor mode, and leaving the project closes it.
+- Performance mode names the apps it will quit and asks first.
+- The model download uses less memory.
+
+## 1.2 - 23/12/2026
+- New AI model: Swift Heretic. Updating to it downloads about 31 GB.
+- Lokal offers to download the model when it is missing.
+- The installer says when the old model can be deleted, which frees about 31 GB.
+
+## 1.1 - 23/12/2026
+- The AI model runs hidden and stays on when you close the window. Press M to stop it.
+- New look for the Lokal window and the desktop icon.
+- A new chat starts in seconds.
+- The model can read images.
+- Tor mode: web pages can no longer reach programs on your Mac, and the browser history is deleted when a session ends.
+- Security skills load only in projects with pentest in the name.
+
+## 1.0 - 21/12/2026
+- First release.
+- The AI cannot read your home folder, only the project it is working on.
+- Tor mode and open mode keep separate chats.
+- Each project has its own Python packages.

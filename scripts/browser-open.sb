@@ -1,6 +1,6 @@
 (version 1)
-; Open mode (no Tor): the same confinement as browser.sb (no home, no project, no shell-outs),
-; but Chrome may reach the internet directly. Later rules win, so this allow overrides the base deny.
+; The tracker filter in open mode: the same confinement as browser.sb, but it may reach the internet.
+; The browser itself never runs here. Later rules win, so this allow overrides the base deny.
 ; BASE must be the absolute path of scripts/browser.sb (tor-browser passes it).
 (import (param "BASE"))
 ; Internet only: a bare allow would also re-open unix sockets (ssh-agent, docker) that browser.sb blocks.

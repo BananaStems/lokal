@@ -1,0 +1,7 @@
+# ngrok through Tor. scripts/agent.sh gives Tor projects this path in LOKAL_NGROK_CONFIG, and the token in NGROK_AUTHTOKEN.
+# Without this file ngrok stops with an error: it does not take the session's socks5h proxy, and the sandbox blocks a direct connection.
+version: "3"
+agent:
+  proxy_url: socks5://127.0.0.1:9050
+  update_check: false
+  web_addr: false

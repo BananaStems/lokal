@@ -10,6 +10,7 @@ LOKAL_BREW=${LOKAL_BREW:-/opt/homebrew/bin/brew}
 [ -x "$LOKAL_BREW" ] && eval "$("$LOKAL_BREW" shellenv)"
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 START=$ROOT/scripts/start.sh
+[ ! -e "$ROOT/.git/lokal-update" ] || "$ROOT/scripts/update.sh" --undo || exit 1   # an update runs, or was broken off
 cols=$(tput cols 2>/dev/null); rows=$(tput lines 2>/dev/null)
 if [ $# -eq 0 ] && command -v python3 >/dev/null 2>&1 && [ "${cols:-0}" -ge 80 ] 2>/dev/null && [ "${rows:-0}" -ge 24 ] 2>/dev/null; then
   exec python3 "$ROOT/scripts/dash/ui.py" "$ROOT"

@@ -1,13 +1,16 @@
 /** @jsxImportSource @opentui/solid */
-// Lokal's part of the OpenCode screen: the way back to the launcher, and the sidebar's worm, goal, context and status.
+// Lokal's part of the OpenCode screen: the way back to the launcher, the Tor and ngrok switches, and the sidebar's worm, goal, context and status.
 // Runs inside the agent's sandbox. Run tests/opencode-panels.test.py after an OpenCode update.
 import { Plugin } from "@opencode/plugin/tui"
 import { useTerminalDimensions } from "@opentui/solid"
+import { readFileSync, writeFileSync } from "node:fs"
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { frame } from "./worm"
 
 // Set by agent.sh. Do not ask port 9050 instead: Tor answers there in open mode too.
-const tor = !!process.env.ALL_PROXY, perf = process.env.AGENT_PERF === "1"
+const on = { Tor: !!process.env.ALL_PROXY, ngrok: !!process.env.NGROK_AUTHTOKEN }, perf = process.env.AGENT_PERF === "1"
+// Where a switch is asked for; the launcher reads it once OpenCode has closed. Unset in a window too small for the launcher: no switches.
+const REQUEST = process.env.LOKAL_SWITCH, to = (name) => (on[name] ? "off" : "on")
 const MODEL = "http://127.0.0.1:8080"
 // The launcher's colours (scripts/dash/ui.py). The panels paint their own black, so a light theme reads the same.
 const G = { bk: "#000000", dim: "#005f00", frame: "#008700", lo: "#00af5f", mid: "#00d75f", hi: "#87ff87", amber: "#ffaf00" }
@@ -53,18 +56,40 @@ export default Plugin.define({
     const timer = setInterval(poll, 3000)
     onCleanup(() => clearInterval(timer))
 
-    // From the launcher: go on with the last chat. OpenCode's own --continue shows an error in a project with none.
-    if (process.env.LOKAL_UI === "1")
-      ctx.client.session.list({ limit: 1, order: "desc", parentID: null, archived: false, directory: process.cwd() })
-        .then((r) => { const s = r.data[0]; if (s) ctx.ui.router.navigate({ type: "session", sessionID: s.id }) }).catch(() => {})
+    /** After a switch: a half-typed message goes back from OpenCode's own stash into the message box. */
+    const unstash = () => {
+      try {
+        const last = JSON.parse(readFileSync(`${process.env.XDG_STATE_HOME}/opencode/prompt-stash.jsonl`, "utf8").trim().split("\n").at(-1))
+        // shortcut: fresh means ours, an older one was stashed by hand; if that goes wrong, pass the launcher a mark. The wait: the box must be drawn.
+        if (chat && Date.now() - last.timestamp < 600_000) setTimeout(() => ctx.keymap.dispatch("prompt.stash.pop"), 500)
+      } catch {} // nothing stashed
+    }
+    // From the launcher: go on with the last chat, or after a switch with the one that was open ("new": the start screen).
+    // OpenCode's own --continue shows an error in a project with none.
+    const chat = process.env.LOKAL_CHAT
+    if (process.env.LOKAL_UI === "1" && chat !== "new")
+      (chat ? ctx.client.session.get({ sessionID: chat }) : ctx.client.session.list({ limit: 1, order: "desc", parentID: null, archived: false, directory: process.cwd() }).then((r) => r.data[0]))
+        .then((s) => { if (s) ctx.ui.router.navigate({ type: "session", sessionID: s.id }) }).catch(() => {}).then(unstash)
+    else unstash()
 
     // The buttons themselves carry the warning: OpenCode's pop-up message would cover the sidebar's.
-    const [asked, setAsked] = createSignal(false)
-    const leave = () => {
+    const [asked, setAsked] = createSignal("")
+    let forget
+    /** what: "projects", or the switch to turn ("Tor", "ngrok"). A warning counts for what was pressed only. */
+    const leave = (what) => {
       const busy = ctx.data.session.list().some((s) => ctx.data.session.status(s.id) === "running")
-      if (!busy || asked()) return ctx.keymap.dispatch("app.exit")
-      setAsked(true)
-      setTimeout(() => setAsked(false), 5000)
+      if (busy && asked() !== what) {
+        clearTimeout(forget)
+        forget = setTimeout(() => setAsked(""), 5000)
+        return setAsked(what)
+      }
+      if (what !== "projects") {
+        const at = ctx.ui.router.current()
+        try { writeFileSync(REQUEST, `${what.toLowerCase()} ${to(what)} ${at.type === "session" ? at.sessionID : "new"}`) }
+        catch (e) { return ctx.ui.toast.show({ variant: "error", title: `${what} was not switched`, message: String(e?.message ?? e) }) }
+        ctx.keymap.dispatch("prompt.stash") // a half-typed message; does nothing when the box is empty
+      }
+      ctx.keymap.dispatch("app.exit")
     }
 
     const mode = (id) => {
@@ -86,6 +111,9 @@ export default Plugin.define({
       bottomTitle={p.more} bottomTitleAlignment="right" onMouseUp={p.onClick}>{p.children}</box>
     const Row = (p) => <box flexDirection="row"><text width={13} fg={G.lo}>{p.name}</text><text wrapMode="none" fg={p.fg ?? G.hi}>{p.value}</text></box>
     const Switch = (p) => <Row name={p.name} value={p.on ? "ON" : "OFF"} fg={p.on ? G.hi : G.lo} />
+    /** A switch with its button. The warning is as long as the panel is wide: 13 + 4 + 17. */
+    const Turn = (p) => <box flexDirection="row"><box width={17}><Switch name={p.name} on={on[p.name]} /></box>
+      <Show when={REQUEST}><text wrapMode="none" fg={asked() === p.name ? G.amber : G.mid} onMouseUp={() => leave(p.name)}>{asked() === p.name ? "[stop the reply?]" : `[turn ${to(p.name)}]`}</text></Show></box>
 
     const Worm = (p) => {
       const [t, setT] = createSignal(0)
@@ -136,12 +164,13 @@ export default Plugin.define({
     }).catch((e) => ctx.ui.toast.show({ variant: "error", title: "The summary did not load", message: String(e?.message ?? e) }))
 
     ctx.ui.slot({ append: "sidebar.content", render: (at) => <box backgroundColor={G.bk}>
-      <box backgroundColor={asked() ? G.amber : G.mid} onMouseUp={leave}><text wrapMode="none" fg={G.bk}><b>{asked() ? " ◄ STOP THE REPLY? PRESS AGAIN" : " ◄ PROJECTS"}</b></text></box>
+      <box backgroundColor={asked() === "projects" ? G.amber : G.mid} onMouseUp={() => leave("projects")}><text wrapMode="none" fg={G.bk}><b>{asked() === "projects" ? " ◄ STOP THE REPLY? PRESS AGAIN" : " ◄ PROJECTS"}</b></text></box>
       <Worm id={at.sessionID} />
       <Panel title="GOAL" more=" ► SUMMARY " onClick={() => openSummary(at.sessionID)}><text wrapMode="word" fg={goal() ? G.hi : G.lo}>{short(goal()) || NO_GOAL}</text></Panel>
       <Context id={at.sessionID} />
       <Panel title="STATUS">
-        <Switch name="Tor" on={tor} />
+        <Turn name="Tor" />
+        <Turn name="ngrok" />
         <Switch name="Performance" on={perf} />
         <Row name="Memory" value={mem() ? `${mem()[0]} of ${mem()[1]} GB` : "-"} />
         <Row name="AI model" value={up() === undefined ? "○ checking" : !up() ? "○ not answering" : tps() ? `● ${tps()} tok/s` : "● ready"} fg={up() === false ? G.amber : G.hi} />
@@ -150,13 +179,16 @@ export default Plugin.define({
 
     // Under the message box, at every window size, in OpenCode's own colours.
     ctx.ui.slot({ append: "prompt.footer.status", render: () => <box flexDirection="row" gap={2} flexShrink={0}>
-      <text wrapMode="none" fg={asked() ? ctx.theme.text.feedback.warning.base : ctx.theme.text.base} onMouseUp={leave}>{asked() ? "◄ stop the reply? again to leave" : "◄ projects"}</text>
-      <Show when={mem() && !asked()}><text wrapMode="none" fg={ctx.theme.text.muted}>{`${tor ? "Tor  " : ""}${perf ? "Perf  " : ""}${mem()[0]}/${mem()[1]} GB`}</text></Show>
+      <text wrapMode="none" fg={asked() ? ctx.theme.text.feedback.warning.base : ctx.theme.text.base} onMouseUp={() => leave("projects")}>{!asked() ? "◄ projects" : `◄ stop the reply? again ${asked() === "projects" ? "to leave" : `for ${asked()}`}`}</text>
+      <Show when={mem() && !asked()}><text wrapMode="none" fg={ctx.theme.text.muted}>{`${on.Tor ? "Tor  " : ""}${perf ? "Perf  " : ""}${mem()[0]}/${mem()[1]} GB`}</text></Show>
     </box> })
 
     ctx.ui.slot({ append: "app", render: () => {
       ctx.keymap.layer(() => ({ mode: "global", commands: [{ id: "lokal.projects", title: "Switch project", description: "Close this project and pick another",
-        group: "Lokal", palette: true, bind: "<leader>p", slash: { name: "projects" }, run: leave }] }))
+        group: "Lokal", palette: true, bind: "<leader>p", slash: { name: "projects" }, run: () => leave("projects") },
+        // For windows without the sidebar.
+        ...(REQUEST ? Object.keys(on) : []).map((name) => ({ id: `lokal.${name.toLowerCase()}`, title: `Turn ${name} ${to(name)}`, description: `Reopen the chat with ${name} ${to(name)}`,
+          group: "Lokal", palette: true, slash: { name: name.toLowerCase() }, run: () => leave(name) }))] }))
       return null
     } })
   },

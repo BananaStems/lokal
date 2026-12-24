@@ -4,12 +4,14 @@ websites see a Tor exit's IP address, not yours. The model runs on this Mac
 and never leaves it.
 
 Limits
-- Slower: pages take seconds, not milliseconds. Some sites block Tor or show
-  CAPTCHAs.
-- Hides where you are, not who you are: anything you log in to or type in
-  can still identify you.
+- Turned on inside a chat, the AI still sees what was said there before, so
+  start a sensitive topic as a new chat in Tor mode.
+- Slower: pages take seconds. Some sites block Tor or show CAPTCHAs.
+- What you log in to or type in can still identify you.
 - The exit relay can read traffic that is not HTTPS.
-- This is Chrome through Tor, not Tor Browser: sites can fingerprint it more
-  easily.
+- The browser hides that a program drives it and blocks known trackers, but it
+  is not Tor Browser: a site may still recognise it.
 - The agent can reach services on this Mac, but not your local network.
 - Only test systems you are authorised to test.
+- An ngrok tunnel hides your IP address from ngrok, but ngrok still sees your
+  account and this Mac's name.

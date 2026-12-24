@@ -1,5 +1,5 @@
 """Curses dashboard front end for scripts/start.sh. Usage: ui.py [kit-folder]. Stdlib only."""
-import curses, locale, os, shlex, signal, subprocess, sys, termios, textwrap, threading, time
+import curses, locale, os, shlex, shutil, signal, subprocess, sys, termios, textwrap, threading, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from dash import art, state, status
@@ -13,6 +13,7 @@ LOW = {BK: 0, DIM: 2, FRAME: 2, LO: 2, MID: 2, HI: 2, WHITE: 7, AMBER: 3}
 PIXEL = {"r": DIM, "k": BK, "d": FRAME, "m": MID, "l": HI, "w": WHITE, " ": BK}
 PAIRS = {}
 SHOWN = 4  # project rows on screen
+PAGE = 17  # lines of a page on screen
 ROWS, COLS = 40, 140  # OpenCode hides its sidebar in a smaller window
 # Mouse reports, pasting, keyboard mode, colours, other screen, hidden cursor: what a killed OpenCode leaves on.
 # 1047, as 1049 would also move the cursor up over the message.
@@ -32,10 +33,11 @@ def C(fg, bg=BK):
 
 
 class Poller(threading.Thread):
-    """Daemon thread: machine/model every 2 s, Tor every 30 s, version warning once. Never raises."""
-    def __init__(self):
+    """Daemon thread: machine/model every 2 s, Tor every 30 s, version warning and new versions of Lokal once. Never raises."""
+    def __init__(self, history):
         super().__init__(daemon=True)
-        self.snap = {"tor": None, "model": None, "machine": None, "warn": None}
+        self.history = history
+        self.snap = {"tor": None, "model": None, "machine": None, "warn": None, "updates": None}
         self.paused = False
 
     def run(self):
@@ -46,7 +48,7 @@ class Poller(threading.Thread):
                 continue
             for key, fn in (("machine", status.machine), ("model", status.model)) + (
                     (("tor", status.tor),) if time.time() - last_tor >= 30 else ()) + (
-                    (("warn", status.version_warning),) if first else ()):
+                    (("warn", status.version_warning), ("updates", lambda: status.updates(self.history))) if first else ()):
                 try:
                     self.snap[key] = fn()
                 except Exception:
@@ -148,7 +150,7 @@ def draw(win, st, snap):
     box(w, 14, 1, 30, 4, "COMMANDS")
     ms, enter = mod.get("state"), "Start " + st.projects[st.selected] if have else "Create a project"
     put(w, 15, 2, f" ENTER   {enter if len(enter) < 19 else enter[:17] + '…':<19}", block(HI))
-    for y, x, k, text, on in ((16, 3, "N", "New project", True), (16, 19, "O", "Output", have), (17, 3, "B", "Back up projects", True),
+    for y, x, k, text, on in ((16, 3, "N", "New project", True), (16, 19, "O", "Output", have), (17, 3, "B", "Back up", True), (17, 19, "K", "ngrok", True),
                               (18, 3, "M", "Stop model", ms in ("ready", "loading")), (18, 19, "Q", "Quit", True)):
         cap(w, y, x, k, text, on)
 
@@ -165,6 +167,11 @@ def draw(win, st, snap):
                                (51, "Disk", f"{mach['disk_free_gb']:.0f} GB free" if mach else "-", HI),
                                (69, "GPU" if gpu else "", f"{gpu / 1024:.0f} GB" if gpu else "", HI)):
         put(w, 21, x, label, C(LO)); put(w, 21, x + len(label) + 1, value, C(c))
+    if st.history:
+        text = f" Lokal {number(st.history)} "
+        put(w, 22, 60 - len(text), text, C(MID)); put(w, 22, 60, " " * 17); cap(w, 22, 61, "V", "What's new")
+    if snap["updates"]:
+        put(w, 22, 3, f" [U] Update to {number(snap['updates'])} ", C(AMBER) | curses.A_BOLD)
     if snap["warn"]:
         put(w, 23, 2, snap["warn"][:77], C(AMBER))
     win.refresh()
@@ -182,8 +189,8 @@ def show_output(kit, name):
     reveal(out if os.path.isdir(out) else proj, "-R")
 
 
-def ask(win, title, text="", err="", typed=True, keys=(("ENTER", "Confirm"), ("ESC", "Cancel"))):
-    """A question or notice (typed=False). Returns the text, or None on Esc."""
+def ask(win, title, text="", err="", typed=True, keys=(("ENTER", "Confirm"), ("ESC", "Cancel")), mask=False):
+    """A question or notice (typed=False). mask: show * for what is typed. Returns the text, or None on Esc."""
     win.timeout(-1)
     try:
         curses.curs_set(int(typed))
@@ -194,9 +201,10 @@ def ask(win, title, text="", err="", typed=True, keys=(("ENTER", "Confirm"), ("E
         win.erase()
         w = centred(win)
         put(w, 2, 3, title, C(HI) | curses.A_BOLD)
-        put(w, 4, 3, text[:76], C(MID))
+        for i, line in enumerate(text.split("\n")[:2]):
+            put(w, 4 + i, 3, line[:76], C(MID))
         if typed:
-            put(w, 6, 3, "> " + buf[-70:], C(WHITE))
+            put(w, 6, 3, "> " + ("*" * len(buf) if mask else buf)[-70:], C(WHITE))
         put(w, 8, 3, err[:76], C(AMBER))
         x = 3
         for k, what in keys:
@@ -319,29 +327,111 @@ def back_up(win, kit):
                       else "Chats and the AI model are not in it.")
 
 
-def page(win, lines, heads=(0,)):
-    """A page to read; True on Enter, False on q."""
-    win.erase()
-    w = centred(win)
-    for i, line in enumerate(lines):
-        put(w, i + 2, 2, line, C(HI) | curses.A_BOLD if i in heads else C(MID))
-    cap(w, len(lines) + 4, 2, "ENTER", "Continue"); cap(w, len(lines) + 4, 22, "Q", "Go back")
+def ngrok_token(win, keys=(("ENTER", "Confirm"), ("ESC", "Cancel")), switching=False):
+    """Ask for the ngrok token that projects get. True once one is saved; switching: the chat comes back then, without a notice."""
+    err = "" if shutil.which("ngrok") else "ngrok is not on this Mac, so it stays off. In Terminal: brew install ngrok"
+    text = ("A token is saved. Paste another to replace it, or type remove to delete it." if os.path.exists(state.NGROK_TOKEN)
+            else "Use a token made only for Lokal (dashboard.ngrok.com):\nthe AI can read it. It is saved for every project.")
+    while True:
+        typed = ask(win, "ngrok token", text, err, keys=keys, mask=True)
+        if not typed:
+            return False
+        try:
+            state.save_ngrok_token(typed)
+        except ValueError as e:
+            err = str(e)
+            continue
+        except OSError as e:
+            notice(win, "The ngrok token was not changed", str(e))
+            return False
+        saved = os.path.exists(state.NGROK_TOKEN)
+        if not saved:
+            notice(win, "ngrok token removed", "A project that is open now keeps it until you leave it.")
+        elif not switching:
+            notice(win, "ngrok token saved", "Projects get it the next time they open.")
+        return saved
+
+
+def page(win, lines, heads=(0,), yes=("ENTER", "Continue"), no=("Q", "Go back")):
+    """A page to read, with the arrow keys when it is long; True on the yes key, False on Q or Esc."""
+    top, end = 0, max(0, len(lines) - PAGE)
     curses.flushinp()  # a key pressed before the page was up is not an answer to it
-    win.refresh()
     win.timeout(-1)
     try:
         while True:
+            win.erase()
+            w = centred(win)
+            for i, line in enumerate(lines[top:top + PAGE]):
+                put(w, i + 2, 2, line, C(HI) | curses.A_BOLD if i + top in heads else C(MID))
+            y = min(len(lines), PAGE) + 4
+            cap(w, y, 2, *yes); cap(w, y, 22, *no)
+            if end:
+                cap(w, y, 42, "↑↓", "read more")
+            win.refresh()
             k = win.getch()
-            if k in (10, 13, curses.KEY_ENTER):
+            if k in ((10, 13, curses.KEY_ENTER) if yes[0] == "ENTER" else (ord(yes[0]), ord(yes[0].lower()))):
                 return True
-            if k in (ord("q"), ord("Q")):
+            if k in (ord("q"), ord("Q"), 27):
                 return False
+            top = min(max(top + {curses.KEY_UP: -1, curses.KEY_DOWN: 1}.get(k, 0), 0), end)
     finally:
         win.timeout(250)
 
 
+def number(versions):
+    return versions[0][1].split()[0]
+
+
+def notes(versions):
+    """Versions as lines for a page, and which of them are headings."""
+    lines, heads = [], []
+    for _, title, items in versions:
+        heads.append(len(lines))
+        lines.append("Version " + title)
+        for item in items:
+            lines += textwrap.wrap(item, 74, initial_indent="  ", subsequent_indent="    ")
+        lines.append("")
+    return lines[:-1], heads
+
+
+def offer_update(win, st, new):
+    """True for yes. U and not Enter: this page comes up by itself, maybe just as Enter is pressed to open a project."""
+    lines, heads = notes(new)
+    intro = [f"Lokal {number(new)} is ready. You have {number(st.history)}.", "",
+             "It takes a few minutes and stops the AI model, so finish open chats first.", ""]
+    return page(win, intro + lines, [0] + [h + len(intro) for h in heads], ("U", "Update now"), ("ESC", "Later"))
+
+
 def explainer(win):
     return page(win, open(os.path.join(HERE, "tor_explainer.txt"), encoding="utf-8").read().splitlines(), (0, 5))
+
+
+def apply_request(win, st, name, on):
+    """Do what the sidebar asked for. The AI can ask too, so what exposes something needs Y here: a stray Enter does nothing."""
+    if name == "ngrok":
+        leave_off = ("ESC", "Leave ngrok off")
+        if not on:
+            st.ngrok = False
+        elif os.path.exists(state.NGROK_TOKEN) and shutil.which("ngrok"):
+            st.ngrok = page(win, ["Turn ngrok on?", "", "The AI gets your ngrok token. With it, it can put a program on this Mac on a",
+                                  "public internet address, which anyone can open."], yes=("Y", "Turn ngrok on"), no=leave_off)
+        else:
+            saved = ngrok_token(win, (("ENTER", "Save and turn on"), leave_off), switching=True)
+            st.ngrok = saved and bool(shutil.which("ngrok"))
+        return
+    if on == st.tor:
+        return
+    if on:
+        st.explained = st.explained or explainer(win)
+        yes = st.explained and (not status.machine()["ego"] or page(
+            win, ["Turning Tor on closes ego lite", "", "ego lite does not go through Tor, so Lokal quits it first.",
+                  "Finish what you are doing there before you go on."], yes=("ENTER", "Turn Tor on"), no=("ESC", "Keep Tor off")))
+    else:
+        yes = page(win, ["Turn Tor off?", "", "Websites will see this Mac's own IP address.",
+                         "The AI can still see what was said and found in this chat."], yes=("Y", "Turn Tor off"), no=("ESC", "Keep Tor on"))
+    if yes:
+        st.lists.setdefault(st.projects[st.selected], "tor" if st.tor else "open")  # the chat stays in the list it began in
+        st.tor = on
 
 
 def performance_page(win, kit, st):
@@ -379,8 +469,10 @@ def restore_low_power(kit, st):
     st.lpm, st.kept = None, False
 
 
-def session(win, kit, st):
-    """Lend the terminal to start.sh and OpenCode until the project is left."""
+def session(win, kit, st, chat):
+    """Lend the terminal to start.sh and OpenCode until the project is left. Returns the switch the sidebar asked for, or None."""
+    name = st.projects[st.selected]
+    state.take_request(kit, name)  # drops one left from before
     rows, cols = win.getmaxyx()
     curses.endwin()
     # Ctrl-C stops what runs in front, not Lokal. A function, since an ignored signal would be ignored by start.sh too.
@@ -394,7 +486,7 @@ def session(win, kit, st):
         elif st.lpm is None:
             st.lpm = low_power(kit)
         tty = termios.tcgetattr(0)
-        argv, env = state.start_command(st, kit)
+        argv, env = state.start_command(st, kit, chat)
         code = subprocess.run(argv, env={**os.environ, **env}).returncode
         stopped = code in (130, -signal.SIGINT)  # Ctrl-C while starting: performance mode may be half set up
         st.kept = st.perf and (st.kept or not stopped)
@@ -406,6 +498,7 @@ def session(win, kit, st):
     finally:
         signal.signal(signal.SIGINT, before)
     win.clearok(True)  # draw everything again
+    return None if code else state.take_request(kit, name)
 
 
 def run(win, kit, st):
@@ -414,17 +507,26 @@ def run(win, kit, st):
     except curses.error:
         pass
     win.bkgd(" ", C(MID))  # our own black behind everything, so a light Terminal theme reads the same
-    poller = Poller()
+    poller = Poller(st.history)
     poller.start()
     win.timeout(250)
     while True:
         draw(win, st, poller.snap)
-        k = win.getch()
-        if k == -1:
+        k, new = win.getch(), poller.snap["updates"]
+        if new and not st.offered:
+            action = "update"  # once by itself; a key pressed just now is dropped
+        elif k == -1:
             continue
-        action = st.handle_key(KEYS.get(k) or (chr(k) if 0 <= k < 256 else ""))
+        else:
+            action = st.handle_key(KEYS.get(k) or (chr(k) if 0 <= k < 256 else ""))
         if action == "quit":
             return
+        if action == "update" and new:
+            st.offered = True
+            if offer_update(win, st, new):
+                return "update"
+        if action == "history" and st.history:
+            page(win, *notes(st.history))
         if action == "new":  # also Enter on an empty list
             name = new_project(win, kit, st.projects)
             st.projects = state.list_projects(kit)
@@ -433,6 +535,8 @@ def run(win, kit, st):
                 st.selected = st.projects.index(name)
         if action == "back-up":
             back_up(win, kit)
+        if action == "ngrok" and ngrok_token(win):
+            st.ngrok = True
         if action == "output":
             show_output(kit, st.projects[st.selected])
         if action == "stop-model" and (poller.snap["model"] or {}).get("state") in ("ready", "loading"):
@@ -448,7 +552,10 @@ def run(win, kit, st):
             if st.perf and not st.kept and not performance_page(win, kit, st):
                 continue
             poller.paused = True
-            session(win, kit, st)
+            chat = ""
+            while asked := session(win, kit, st, chat):
+                *wish, chat = asked
+                apply_request(win, st, *wish)  # a no opens the chat again as it was
             poller.paused = False
 
 
@@ -456,10 +563,14 @@ def main():
     kit = os.path.realpath(sys.argv[1]) if len(sys.argv) > 1 else os.path.realpath(os.path.join(HERE, "..", ".."))
     locale.setlocale(locale.LC_ALL, "")
     st = state.State(state.list_projects(kit))
+    st.history = state.history(kit)
     try:
-        curses.wrapper(run, kit, st)  # endwin runs on return
+        action = curses.wrapper(run, kit, st)  # endwin runs on return
     finally:
         restore_low_power(kit, st)
+    if action == "update":
+        script = os.path.join(kit, "scripts", "update.sh")
+        os.execv(script, [script])
     return 0
 
 

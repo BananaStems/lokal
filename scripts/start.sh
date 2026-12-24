@@ -14,13 +14,14 @@ TOR_CHECK="$ROOT/scripts/tor-check"
 # (so an editor or grep naming these paths never matches). Kinds: ego, tor-browser, tor-agent, model.
 match_procs() {
   awk -v ego="/Applications/ego lite.app/Contents/MacOS/ego lite" \
-      -v chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome " '
+      -v browser="$HOME/Library/Application Support/Lokal/browser/obscura-" -v filter="$ROOT/scripts/browser-filter.py 9224 tor " '
     { c = $0; sub(/^ *[0-9]+ +[0-9]+ /, "", c); cmd[$1] = c; par[$1] = $2 }
     END {
       for (p in cmd) {
         c = cmd[p]
         if (index(c, ego) == 1) print p, "ego"
-        else if (index(c, chrome) == 1 && index(c, "--proxy-server=socks5://127.0.0.1:9050") && index(c, "--remote-debugging-port=9222")) print p, "tor-browser"
+        else if (index(c, browser) == 1 && index(c, " mcp --http --port 9222 ")) print p, "tor-browser"
+        else if (c ~ /^[^ ]*\/[Pp]ython[0-9.]* -I / && index(c, filter)) print p, "tor-browser"
         else if (c ~ /^([^ ]*\/)?opencode --standalone/ && cmd[par[p]] ~ /agent\.sh( .*)? --tor( |$)/) print p, "tor-agent"
         else if (c ~ /^([^ ]*\/)?llama-server / && index(c, "--alias qwen4-heretic")) print p, "model"
       }
@@ -179,8 +180,10 @@ if [ "$TOR" = 1 ]; then
     # A late-exiting old agent.sh would run its exit trap and stop the new session's browser (same scratch dir).
     gone tor-agent 10 || kill -9 $(pids tor-agent) 2>/dev/null; gone tor-browser 10 || kill -9 $(pids tor-browser) 2>/dev/null
   fi
-  for _ in 1 2 3 4 5; do [ -z "$(holder 9222)" ] && break; sleep 1; done
-  h=$(holder 9222); [ -z "$h" ] || die "port 9222 is held by $h, which this launcher does not manage; quit it, then retry"
+  for port in 9222 9224; do
+    for _ in 1 2 3 4 5; do [ -z "$(holder $port)" ] && break; sleep 1; done
+    h=$(holder $port); [ -z "$h" ] || die "port $port is held by $h, which this launcher does not manage; quit it, then retry"
+  done
 
   # Tor: start the service if off; one restart if it does not connect in 30 s.
   tor_ready() { for _ in $(seq 1 30); do "$TOR_CHECK" status 2>/dev/null && return 0; sleep 1; done; return 1; }

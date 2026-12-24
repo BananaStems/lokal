@@ -1,26 +1,25 @@
 (version 1)
-; Chrome runs here, not under the agent's profile: it needs --no-sandbox (it cannot nest its own
-; sandbox under seatbelt), so a hostile page is confined only by this profile. Params:
-; SCRATCH (Chrome's --user-data-dir parent, its only readable and writable path in the home folder), HOME.
+; The AI's browser runs here, not under the agent's profile, so a hostile page is confined by this profile.
+; So does its tracker filter in Tor mode. Params: SCRATCH (its only writable path), HOME,
+; BIN (the program itself, the only other thing it may read in the home folder), OUT (the one local port it may reach).
 (allow default)
-; Writes: only Chrome's scratch, its own lock dir (below) and /dev.
+; Writes: only its scratch folder and /dev.
 (deny file-write*)
 (allow file-write*
   (subpath (param "SCRATCH"))
   (subpath "/dev"))
-; Reads: nothing in the home folder or shared temp space, so a hostile page (or the agent, via CDP and file://)
+; Reads: nothing in the home folder or shared temp space, so a hostile page (or the agent, through the browser)
 ; cannot read the kit, other projects, session history or secrets. file-read-data keeps path traversal working.
 (deny file-read-data
   (subpath (param "HOME"))
   (subpath "/private/tmp")
   (subpath "/private/var/folders"))
 (allow file-read-data (subpath (param "SCRATCH")))
-; Chrome's profile lock socket: its own fresh com.google.Chrome.* dir in the user temp folder (TMPDIR is ignored).
-(allow file-read-data file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/com\.google\.Chrome\.[^/]+(/|$)"))
-; Networking: the local Tor port only. Not the rest of localhost: Chrome lets a page loaded through a proxy read
-; servers on this Mac, and the model server's paths hold the user's name.
+(allow file-read-data file-map-executable (literal (param "BIN")))
+; Networking: one local port. The browser gets the tracker filter's, the filter gets Tor's (9050). So nothing leaves
+; unfiltered, and in Tor mode no page can read servers on this Mac (the model server's paths hold the user's name).
 (deny network-outbound)
-(allow network-outbound (remote ip "localhost:9050"))
+(allow network-outbound (remote ip (string-append "localhost:" (param "OUT"))))
 ; No launching programs outside the sandbox.
 (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
 (deny appleevent-send)

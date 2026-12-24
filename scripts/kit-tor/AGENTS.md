@@ -1,2 +1,2 @@
 Kit rules are in AGENTS.md in the working folder.
-Web in Tor mode: all traffic goes through Tor. Drive the already-running Chrome with puppeteer-core as scripts/tor/BROWSER.md shows; never use ego-browser (it is not routed through Tor). Targets must be publicly reachable and authorised. The exit IP varies. Report CAPTCHAs; never solve them.
+Web in Tor mode: all traffic goes through Tor. Use the browser_* tools: browser_navigate opens a page, browser_snapshot shows its text and a ref for each control, browser_click takes a ref, browser_search with query finds text on a long page. Never use ego-browser (it is not routed through Tor). Targets must be publicly reachable and authorised. The exit IP varies. Report CAPTCHAs; never solve them.

@@ -1,32 +1,23 @@
 ---
 name: web
-description: "How to open web pages in the headless Chrome that is already running, port 9222 in Tor mode and 9223 in open mode (the rules call this scripts/tor/BROWSER.md): load it before any web task."
+description: "How to open and read web pages with the browser_* tools (the rules call this scripts/tor/BROWSER.md): load it when a page does not open or read as expected."
 ---
-# Driving the browser in Tor mode
+# The browser
 
-A headless Chrome is already running, with every connection routed through Tor. Drive it with
-`puppeteer-core` over the Chrome DevTools Protocol. `NODE_PATH` is set, so `require` finds it.
+A browser is already running, in both modes. Use its tools (browser_navigate and the others, from the server `obscura`).
+Nothing needs starting or connecting, and no script, curl or port number is needed. The page stays open between calls.
+In `execute` they are called as `await tools.obscura.browser_navigate({url: "https://example.com"})`.
 
-Open mode (no Tor): the headless Chrome listens on port 9223 with direct internet access and images on; connect with `browserURL: "http://127.0.0.1:9223"` and the same code.
-
-Connect to the running browser (do not launch your own):
-
-    node -e '
-    const pp = require("puppeteer-core");
-    (async () => {
-      const b = await pp.connect({ browserURL: "http://127.0.0.1:9222" });
-      const p = (await b.pages())[0] || await b.newPage();
-      await p.setRequestInterception(true);   // fonts and media are dead weight over Tor
-      p.on("request", r => ["font", "media"].includes(r.resourceType()) ? r.abort() : r.continue());
-      await p.goto("https://example.com", { waitUntil: "domcontentloaded" });
-      console.log(await p.title());
-      // await p.type("#user", "..."); await p.click("#go"); await p.screenshot({ path: "output/shot.png" });
-      await b.disconnect();   // disconnect, do not close: the browser is shared across steps
-    })();'
+- Open a page: `browser_navigate` with the full address.
+- Read it: `browser_snapshot` gives the text, and a ref for each link, button and field. `browser_markdown` gives the text alone.
+- Long page: `browser_search` with `query` finds words on it. Both reading tools cut off at 4,000 characters unless you raise `max_chars`.
+- Follow a link or press a button: `browser_click` with its ref. Take a new snapshot afterwards, as refs change.
+- Page says Loading or looks empty: take another snapshot a moment later.
 
 Rules:
-- Images are off in Tor mode; screenshots show empty boxes.
-- Targets must be publicly reachable (Tor cannot reach localhost) and ones you own or are authorised to test.
-- The exit IP varies and may already be blocklisted; a block or challenge is about the exit, not the app.
+- Trackers and advertisers are blocked, so their addresses open as an empty page or an error. That is on purpose: do not work around it.
+- In Tor mode everything goes through Tor. Pages must be publicly reachable (no localhost) and ones you own or are
+  authorised to test. The exit IP varies and may be blocklisted; a block is about the exit, not the app.
+- In open mode a project's own test server opens at http://127.0.0.1:<port>.
 - If a CAPTCHA or bot check appears, report it. Never attempt to solve it.
-- Never use ego-browser in Tor mode; it is not routed through Tor.
+- Never use ego-browser; it runs outside Lokal's sandbox and does not go through Tor.
