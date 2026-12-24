@@ -133,7 +133,7 @@ export default Plugin.define({
       const step = () => {
         const now = performance.now(), ms = now - then, is = mode(p.id), wired = methhead.on(p.id)
         him = worm.step(ms, is, wired, brain.swollen()); then = now
-        vat = tank(ms, brain.share(), brain.washing(), is === "idle" ? 0.4 : wired ? 9 : 5, him.tap)
+        vat = tank(ms, brain.share(), brain.washing(), him.tap)
         box?.requestRender(); next = setTimeout(step, Math.min(him.wait, vat.wait))
       }
       step()
