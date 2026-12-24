@@ -6,6 +6,7 @@
 # Tor mode: ports 9222 and 9224 (filter), everything leaves through Tor. --open: ports 9223 and 9225, straight to the internet.
 # shortcut: fixed ports, so one session of each mode at a time; raise to per-session ports if more must run.
 set -u
+trap 'trap - INT; kill -INT $$' INT   # without a trap bash forgets a Ctrl-C that comes just as a command ends
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 VERSION=0.2.9
 SHA=6b45f77a990d68713b5bbc3b36e0e2624cd5b67db8e3f7374b63983e58be0f75   # of the download, from the release page
@@ -59,6 +60,10 @@ case "$cmd" in
     # Fresh each session, so nothing links one Tor exit to the next; rm drops planted links, never targets.
     rm -rf "$D" "$D.log"
     mkdir -p "$SCRATCH" && mkdir "$D" || exit 1
+    # Ctrl-C or a closed window from here on must leave neither program running, also one just started ($!), which would still swallow a softer signal.
+    # The last kill tells agent.sh to end too.
+    filter=""; trap '{ set +u; kill -9 $filter $!; wait; } 2>/dev/null; stop; trap - INT; kill -INT $$' INT TERM HUP
+    ulimit -Sn 4096   # macOS gives 256 open files, and the filter needs two for each connection
     set -C  # noclobber: a log link the agent plants after the rm makes the redirect fail, never write through it
     exec 3>"$D.log" || exit 1
     # /usr/bin/python3 is a stub that needs the temp folder, which the sandbox closes; this is the program behind it.

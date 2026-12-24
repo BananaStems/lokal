@@ -13,7 +13,7 @@ busy() { local pid; read -r _ pid 2>/dev/null <"$MARK" && ps -o command= -p "$pi
 undo() {
   local old
   trap "" INT TERM HUP
-  read -r old _ 2>/dev/null <"$MARK" || return 0
+  read -r old _ 2>/dev/null <"$MARK" || { rm -f "$MARK"; return 0; }
   if apart git reset -q --keep "$old"; then   # --keep: never overwrites a file changed by hand
     printf '\nThe update did not finish. Lokal is still on version %s. Open it to use that or to try again.\n' "$(version)"
   else

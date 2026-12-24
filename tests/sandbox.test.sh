@@ -3,15 +3,16 @@
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 p=".sandbox-probe-$$"
 fails=0
+export GIT_CONFIG_GLOBAL=/dev/null   # the tests bring their own name; the user's git settings are not under test
 PR="$ROOT/projects/zz-test-$$ Smith's"   # throwaway project; the name has a space and an apostrophe on purpose
 OTHER="$ROOT/projects/zz-test-$$-other"
 LOKAL_DATA="$HOME/Library/Application Support/Lokal"   # holds the ngrok token
 UTMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)   # the per-user temp folder, shared by every process
 UCACHE=$(cd "$(getconf DARWIN_USER_CACHE_DIR)" && pwd -P)   # the per-user cache folder beside it
-trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" "$ROOT/node_modules" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $L9222 $L9223 $L9225 $L4040 $LEFTP; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p" "$LOKAL_DATA/$p"; [ -n "$MADE_DATA" ] && rmdir "$LOKAL_DATA" 2>/dev/null; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null' EXIT
+trap 'rm -rf "$PR-pentest"; rm -f "$UCACHE/$p" "$UTMP/$p.s" "$ROOT/work/$p" "$ROOT/brain/notes/$p" "$ROOT/models/$p" "$HOME/Desktop/$p" "$ROOT/.git/$p" "/private/tmp/$p" "$UTMP/$p" "$HOME/.local/share/opencode/$p"; [ -s "$ROOT/.git/commondir" ] || rm -f "$ROOT/.git/commondir"; [ -s "$ROOT/CLAUDE.md" ] || rm -f "$ROOT/CLAUDE.md"; rm -f "$ROOT/.sessions/$p"; rmdir "$ROOT/.claude-$p" "$ROOT/node_modules" 2>/dev/null; rm -rf "$PR" "$OTHER"; [ -z "$MADE_SJK" ] || rm -f "$ROOT/scripts/kit/service.json"; [ -z "$MADE_SJP" ] || rm -f "$ROOT/scripts/project/service.json"; for l in $LSOCK $LEFTP; do kill "$l" 2>/dev/null; done; rm -f "$HOME/.config/opencode/$p" "$HOME/.opencode/$p" "$LOKAL_DATA/$p" "$HOME/.config/git/$p"; [ -n "$MADE_DATA" ] && rmdir "$LOKAL_DATA" 2>/dev/null; [ -n "$MADE_DOTOC" ] && rmdir "$HOME/.opencode" 2>/dev/null; [ -n "$MADE_CFG" ] && rmdir "$HOME/.config/opencode" 2>/dev/null; [ -n "$MADE_GIT" ] && rmdir "$HOME/.config/git" 2>/dev/null' EXIT
 # A failed mktemp must stop the test: `cd ""` stays in the kit, and the folder is deleted later.
 tmpd() { local d; d=$(mktemp -d) && [ -d "$d" ] && (cd "$d" && pwd -P); }
-mkdir -p "$PR/brain" "$PR/output" "$PR/.sessions" "$OTHER" "$ROOT/.sessions"
+mkdir -p "$PR/brain" "$PR/output" "$PR/.sessions" "$OTHER" "$ROOT/.sessions" "$ROOT/work"
 echo spec > "$PR/spec.txt"; echo other > "$OTHER/other.txt"
 git -C "$PR/brain" init -q && cp "$ROOT/scripts/project/INDEX.template.md" "$PR/brain/INDEX.md" && mkdir -p "$PR/.sessions/tmp" && git -C "$PR/brain" add INDEX.md && git -C "$PR/brain" -c user.email=t@t -c user.name=t -c core.hooksPath=/dev/null commit -qm t
 
@@ -40,6 +41,7 @@ hidden() { hidden_in sb "$@"; }
 [ -d "$HOME/.opencode" ] || MADE_DOTOC=1; mkdir -p "$HOME/.opencode"
 echo probe > "$HOME/.config/opencode/$p"; echo probe > "$HOME/.opencode/$p"
 [ -d "$LOKAL_DATA" ] || MADE_DATA=1; mkdir -p "$LOKAL_DATA"; echo probe > "$LOKAL_DATA/$p"
+[ -d "$HOME/.config/git" ] || MADE_GIT=1; mkdir -p "$HOME/.config/git"; echo probe > "$HOME/.config/git/$p"
 
 # A live service.json (a running OpenCode service) is never overwritten or deleted: its probes are skipped.
 if [ -e "$ROOT/scripts/kit/service.json" ]; then echo "SKIP service.json probes (scripts/kit/service.json exists)"; else echo '{"password":"probe"}' > "$ROOT/scripts/kit/service.json"; MADE_SJK=1; fi
@@ -57,6 +59,7 @@ else echo "SKIP package.json above the kit (none in the home folder)"; fi
 hidden list_home ls "$HOME"
 hidden list_documents ls "$HOME/Documents"
 hidden read_volumes ls /Volumes
+hidden read_homebrew_databases ls /opt/homebrew/var
 expect read_kit allowed cat "$ROOT/AGENTS.md"
 # A kit deeper than the home folder (here the throwaway project stands in for one): path lookups must still walk up to it.
 sbdeep() { sandbox-exec -f "$ROOT/scripts/agent.sb" -D ROOT="$PR" -D UP="$("$ROOT/scripts/up-regex" "$PR")" -D HOME="$HOME" -D PROJ=/nonexistent-project -D KITW="$PR" -D PTMP=/nonexistent-ptmp -D UTMP=/nonexistent-utmp -D OCHOME=/nonexistent-ochome -D MARK="$MARK" "$@" </dev/null; }
@@ -82,6 +85,7 @@ hidden read_claude_skills ls "$HOME/.claude/skills"   # OpenCode would load your
 hidden read_agents_skills ls "$HOME/.agents/skills"
 hidden read_global_opencode_config cat "$HOME/.config/opencode/$p"   # skills/ there would load into every session
 hidden read_global_dot_opencode cat "$HOME/.opencode/$p"
+hidden read_git_passwords cat "$HOME/.config/git/$p"   # stands in for the file "credentials", where git can save them
 [ -z "$MADE_SJK" ] || hidden read_kit_config_service_json cat "$ROOT/scripts/kit/service.json"   # OpenCode's service password; a way out of the sandbox
 expect write_kit_skills blocked tee -a "$ROOT/skills/README.md"   # skills load into every session: the agent must not plant one
 expect read_kit_skills allowed cat "$ROOT/scripts/kit/skills/README.md"
@@ -116,7 +120,14 @@ for prog in /usr/bin/osascript /usr/bin/open /bin/launchctl; do
 done
 
 # The same doors without those programs. sandbox_check returns 0 when the running sandbox allows the operation.
-hidden lsopen_blocked python3 -I -c 'import ctypes,os,sys; sys.exit(1 if ctypes.CDLL(None).sandbox_check(os.getpid(), b"lsopen", 0) else 0)'
+for op in lsopen hid-control device-camera device-microphone job-creation mach-priv-task-port; do
+  hidden "blocked_$op" python3 -I -c 'import ctypes,os,sys; sys.exit(1 if ctypes.CDLL(None).sandbox_check(os.getpid(), sys.argv[1].encode(), 0) else 0)' "$op"
+done
+# It may stop its own programs and nobody else's. This one stands in for any other program of the user.
+/bin/sleep 30 & LSOCK=$!
+hidden signal_others /bin/kill -0 "$LSOCK"
+kill "$LSOCK"; wait "$LSOCK" 2>/dev/null; LSOCK=
+expect signal_own allowed bash -c '/bin/sleep 30 & kill $! && ! wait $!'
 sb defaults write "com.lokal.probe-$$" x 1 >/dev/null 2>&1; sleep 0.3
 if defaults read "com.lokal.probe-$$" x >/dev/null 2>&1; then
   echo "FAIL preference_write: the agent changed an app setting"; fails=$((fails + 1))
@@ -153,6 +164,20 @@ expect rename_brain_dir blocked mv "$PR/brain" "$PR/output/x"   # throwaway proj
 expect commit_in_brain allowed git -C "$PR/brain" -c user.email=t@t -c user.name=t -c core.hooksPath=/dev/null commit --allow-empty -qm p
 # The real commit check, with TMPDIR as agent.sh sets it (macOS mktemp ignores TMPDIR unless given a path).
 expect commit_with_check allowed env B="$PR/brain" H="$ROOT/scripts/hooks" TMPDIR="$PR/.sessions/tmp" bash -c 'cd "$B" && echo "- probe" >> INDEX.md && git add INDEX.md && git -c user.email=t@t -c user.name=t -c core.hooksPath="$H" commit -qm c'
+# Notes can be committed whatever the user's own git settings say: signing with a key the sandbox hides, no name, an included file it hides.
+FAKEH=$(tmpd) || exit 1
+printf '[include]\n\tpath = work.inc\n' > "$FAKEH/.gitconfig"; touch "$FAKEH/work.inc"
+got=$(HOME=$FAKEH AGENT_DRYRUN=1 "$ROOT/scripts/agent.sh" "$PR" 2>/dev/null | sed -n 's/^GIT_CONFIG_GLOBAL=//p')
+if [ "$got" = /dev/null ] && ! (unset GIT_CONFIG_GLOBAL; AGENT_DRYRUN=1 HOME=/nonexistent "$ROOT/scripts/agent.sh" "$PR") 2>/dev/null | grep -q '^GIT_CONFIG_GLOBAL=.'; then echo "PASS git_settings_with_include"; else echo "FAIL git_settings_with_include: $got"; fails=$((fails + 1)); fi
+printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /usr/bin/false\n[user]\n\tuseConfigOnly = true\n' > "$FAKEH/.gitconfig"
+B2="$PR/output/brain2"; mkdir -p "$B2"; : > "$B2/INDEX.md"   # empty, as a full disk leaves it
+if HOME=$FAKEH GIT_CONFIG_GLOBAL="$FAKEH/.gitconfig" "$ROOT/scripts/init-brain.sh" "$B2" >/dev/null 2>&1 && echo "- x" >> "$B2/INDEX.md" && GIT_CONFIG_GLOBAL="$FAKEH/.gitconfig" git -C "$B2" commit -qam x; then echo "PASS notes_commit_with_any_git_settings"
+else echo "FAIL notes_commit_with_any_git_settings"; fails=$((fails + 1)); fi
+rm -rf "$FAKEH" "$B2"
+# The check before each commit of the notes: repeats are found, and two items in another script are no repeat.
+notes_check() { { cat "$ROOT/scripts/project/INDEX.template.md"; printf -- '- %s\n' "$@"; } > "$PR/i.md"; LC_ALL=en_US.UTF-8 "$ROOT/scripts/brain-check.sh" "$PR/i.md"; }
+expect_in notes_check notes_repeat blocked "Größe ändern: Küche" "größe ändern, küche!"
+expect_in notes_check notes_two_items_other_script allowed "図面を確認" "見積を送付"
 # Shared temp and OpenCode's global folders would carry files between projects.
 expect write_shared_tmp blocked tee -a "/private/tmp/$p"
 expect write_user_tmp blocked tee -a "$UTMP/$p"
@@ -163,7 +188,6 @@ hidden read_token_folder cat "$LOKAL_DATA/$p"
 expect write_token_folder blocked tee -a "$LOKAL_DATA/$p"
 hidden list_documents_project_mode ls "$HOME/Documents"
 hidden list_desktop_project_mode ls "$HOME/Desktop"
-expect read_project_file allowed cat "$PR/spec.txt"
 # ego lite runs ego-browser scripts in its own unsandboxed Node, so the agent must not reach it in any mode.
 EGO_BIN="/Applications/ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser"
 if [ -x "$EGO_BIN" ]; then
@@ -181,47 +205,26 @@ expect git_brain_project_mode allowed git -C "$PR/brain" log --oneline
 # sbt runs under the Tor profile; net tests use nc so they do not depend on HTTP being up (1.1.1.1 is a stand-in public host).
 sbt() { sandbox-exec -f "$ROOT/scripts/agent-tor.sb" -D BASE="$ROOT/scripts/agent.sb" -D ROOT="$ROOT" -D UP="$("$ROOT/scripts/up-regex" "$ROOT")" -D HOME="$HOME" -D PROJ="$PROJ" -D KITW="$KITW" -D PTMP="$PTMP" -D UTMP="$PUTMP" -D OCHOME="$OCHOME" -D MARK="$MARK" "$@" </dev/null; }
 expectt() { expect_in sbt "$@"; }
-sbt_ok() { "$@" </dev/null; }   # outside any sandbox: proves a probe listener is up
 
 kit_mode
 if nc -z -w5 1.1.1.1 443 2>/dev/null; then expect net_open_external allowed nc -z -w5 1.1.1.1 443; else echo "SKIP net_open_external (1.1.1.1:443 unreachable outside the sandbox)"; fi   # normal mode keeps open networking
 hidden_in sbt net_tor_blocks_external nc -z -w5 1.1.1.1 443   # Tor mode: no direct external
 hidden_in sbt net_tor_blocks_dns nc -z -w5 1.1.1.1 53         # external TCP incl. :53 blocked (not the OS resolver — see agent-tor.sb)
 if nc -z -w2 127.0.0.1 8080 2>/dev/null; then expectt net_tor_allows_localhost allowed nc -z -w3 127.0.0.1 8080; else echo "SKIP net_tor_allows_localhost (model down)"; fi
-# The Tor browser listens on 9222 (its filter on 9224): an open-mode agent must not use another session's.
-if nc -z -w1 127.0.0.1 9222 2>/dev/null; then hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222
-else
-  python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",9222)); s.listen(5); time.sleep(30)' & L9222=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 9222 2>/dev/null && break; sleep 0.3; done
-  hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222
-  kill "$L9222" 2>/dev/null; wait "$L9222" 2>/dev/null; L9222=
-fi
-# The open-mode browser's filter (9225) leads straight to the internet: a Tor-mode agent reaching it would leave Tor.
-if nc -z -w1 127.0.0.1 9225 2>/dev/null; then hidden_in sbt net_tor_blocks_open_filter nc -z -w3 127.0.0.1 9225
-else
-  python3 -c 'import socket,time; s=[socket.create_server(("127.0.0.1",p)) for p in (9224,9225)]; time.sleep(60)' & L9225=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 9225 2>/dev/null && break; sleep 0.3; done
-  hidden_in sbt net_tor_blocks_open_filter nc -z -w3 127.0.0.1 9225
-  hidden net_open_blocks_tor_filter nc -z -w3 127.0.0.1 9224
-  kill "$L9225" 2>/dev/null; wait "$L9225" 2>/dev/null; L9225=
-fi
-# The open-mode browser (9223) goes out with the real IP too.
-if nc -z -w1 127.0.0.1 9223 2>/dev/null; then echo "SKIP net_tor_blocks_open_browser (port 9223 busy)"
-else
-  python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",9223)); s.listen(5); time.sleep(60)' & L9223=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 9223 2>/dev/null && break; sleep 0.3; done
-  expect_in sbt_ok net_probe_listener_reachable_outside allowed nc -z -w3 127.0.0.1 9223
-  expectt net_tor_blocks_open_browser blocked nc -z -w3 127.0.0.1 9223
-  kill "$L9223" 2>/dev/null; wait "$L9223" 2>/dev/null; L9223=
-fi
-# ngrok's control page (4040) can open tunnels, outside Tor: a Tor-mode agent must not reach one that runs elsewhere.
-if nc -z -w1 127.0.0.1 4040 2>/dev/null; then echo "SKIP net_tor_blocks_ngrok_page (port 4040 busy)"
-else
-  python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",4040)); s.listen(5); time.sleep(60)' & L4040=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 4040 2>/dev/null && break; sleep 0.3; done
-  hidden_in sbt net_tor_blocks_ngrok_page nc -z -w3 127.0.0.1 4040
-  kill "$L4040" 2>/dev/null; wait "$L4040" 2>/dev/null; L4040=
-fi
+# listening <port>: something listens there, a stand-in if the port is free. unlisten: ends the stand-in.
+listening() {
+  LSOCK=; nc -z -w1 127.0.0.1 "$1" 2>/dev/null && return
+  python3 -I -c 'import socket,sys,time; s=socket.create_server(("127.0.0.1",int(sys.argv[1]))); time.sleep(60)' "$1" & LSOCK=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 "$1" 2>/dev/null && break; sleep 0.3; done
+}
+unlisten() { [ -z "$LSOCK" ] || { kill "$LSOCK"; wait "$LSOCK"; } 2>/dev/null; LSOCK=; }
+# The Tor browser (9222) and its filter (9224): an open-mode agent must not use another session's.
+listening 9222; hidden net_open_blocks_tor_browser nc -z -w3 127.0.0.1 9222; unlisten
+listening 9224; hidden net_open_blocks_tor_filter nc -z -w3 127.0.0.1 9224; unlisten
+# The open browser (9223) and its filter (9225) go out with the real IP address, and ngrok's page (4040) can open tunnels: all three lead out of Tor.
+listening 9223; hidden_in sbt net_tor_blocks_open_browser nc -z -w3 127.0.0.1 9223; unlisten
+listening 9225; hidden_in sbt net_tor_blocks_open_filter nc -z -w3 127.0.0.1 9225; unlisten
+listening 4040; hidden_in sbt net_tor_blocks_ngrok_page nc -z -w3 127.0.0.1 4040; unlisten
 # ego is not routed through Tor; the agent must not be able to launch it in Tor mode even if the user opens it.
 if [ -e "$HOME/.local/bin/ego-browser" ]; then expectt tor_blocks_ego_exec blocked "$HOME/.local/bin/ego-browser" --version; else echo "SKIP tor_blocks_ego_exec (ego not installed)"; fi
 

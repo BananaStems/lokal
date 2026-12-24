@@ -18,7 +18,10 @@
   (subpath (string-append (param "HOME") "/.cache/opencode"))
   ; git exits if it cannot read its global settings.
   (literal (string-append (param "HOME") "/.gitconfig"))
-  (subpath (string-append (param "HOME") "/.config/git")))
+  ; By name: git can also save passwords in this folder (credentials).
+  (literal (string-append (param "HOME") "/.config/git/config"))
+  (literal (string-append (param "HOME") "/.config/git/ignore"))
+  (literal (string-append (param "HOME") "/.config/git/attributes")))
 ; Project mode: the kit's own sessions, work and brain stay hidden (KITW is the kit only in kit mode).
 (deny file-read*
   (subpath (string-append (param "ROOT") "/.sessions"))
@@ -103,7 +106,9 @@
   ; OpenCode's own global config and skills (and ~/.opencode): the agent loads only the kit's skills
   (subpath (string-append (param "HOME") "/.config/opencode"))
   (subpath (string-append (param "HOME") "/.opencode"))
-  (literal (string-append (param "HOME") "/.netrc")))
+  (literal (string-append (param "HOME") "/.netrc"))
+  ; The databases of Homebrew's Postgres, MySQL, Redis and the like
+  (subpath "/opt/homebrew/var"))
 ; OpenCode's background service runs unsandboxed; its password would let the agent run commands through it.
 (deny file-read* file-write* (literal (string-append (param "HOME") "/.local/state/opencode/service.json")))
 ; OpenCode run with a config dir under scripts/ writes the same password file there: keep those unreadable too.
@@ -118,6 +123,12 @@
 ; The same doors without those programs: LaunchServices opens apps unsandboxed, and the preferences daemon writes any app's settings.
 (deny lsopen)
 (deny user-preference-write)
+; It stops the session's own programs only, so `pkill node` leaves the user's other programs alone. No debugger: one could take those over.
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port)
+; No key presses in other apps, camera or microphone, even where the user allowed them for Terminal.
+(deny hid-control device-camera device-microphone)
 ; Unix sockets lead to unsandboxed services (Docker, ssh-agent); only name resolution stays open.
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))

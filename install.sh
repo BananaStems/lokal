@@ -49,7 +49,7 @@ free_gb() {
 }
 
 check_hw() {
-  local arch=${INSTALL_ARCH:-} os mem free disk
+  local arch=${INSTALL_ARCH:-} os mem free have disk
   if [ -z "$arch" ]; then   # hw.optional.arm64 is 1 on Apple Silicon even in a Rosetta Terminal, where uname -m says x86_64
     if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then arch=arm64; else arch=$(uname -m); fi
   fi
@@ -60,8 +60,8 @@ check_hw() {
   [ "$mem" -ge 32 ] || { say "Lokal needs 32 GB of memory or more. This Mac has $mem GB." >&2; return 1; }
   if model_present || [ -n "$(model_source)" ]; then disk="model already on this Mac, no download room needed"   # a finished or clonable copy needs no more room
   else
-    free=$(free_gb)
-    [ "$free" -ge 40 ] || { say "Lokal needs 40 GB of free disk space. This Mac has $free GB free." >&2; old_model >&2; return 1; }
+    free=$(free_gb); have=$({ du -sk "$(model_dir)" 2>/dev/null || true; } | awk '{ n = int($1 / 1048576) } END { print n + 0 }')   # a download that stopped goes on from there
+    [ $((free + have)) -ge 40 ] || { say "Lokal needs 40 GB of free disk space. This Mac has $free GB free." >&2; old_model >&2; return 1; }
     disk="$free GB free"
   fi
   say "  ok: Apple Silicon, macOS $os, $mem GB memory, $disk"
@@ -93,22 +93,19 @@ tested_ver() { printf '%s\n' "${TESTED_TXT:-}" | awk -v n="$1" '$1 == n {print $
 cmd_of() { case $1 in llama.cpp) echo llama-server;; *) echo "$1";; esac; }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }  # is $1 newer than $2
 
-# Sets MISSING, OUTDATED and UPDATE_DEFAULT (n when OpenCode or llama.cpp would move past the tested version).
+# Sets MISSING and OUTDATED. OpenCode and llama.cpp move past the tested version only when the installed one is older than it.
 version_table() {
   local f inst lat tst note row
-  MISSING=""; OUTDATED=""; UPDATE_DEFAULT=y
+  MISSING=""; OUTDATED=""
   if [ -f "$INSTALL_DIR/scripts/tested-versions" ]; then TESTED_TXT=$(cat "$INSTALL_DIR/scripts/tested-versions")
-  elif [ "${REPO#@}" = "$REPO" ]; then TESTED_TXT=$(curl -fsS --max-time 10 "$RAW/scripts/tested-versions" 2>/dev/null) || TESTED_TXT=""
-  else TESTED_TXT=""; fi
+  else TESTED_TXT=$(curl -fsS --max-time 10 "$RAW/scripts/tested-versions" 2>/dev/null) || TESTED_TXT=""; fi
   printf '  %-12s %-18s %-10s %-10s %s\n' Tool Installed Latest Tested Note
-  for f in llama.cpp opencode tor node git hf; do
+  for f in llama.cpp opencode tor node git hf; do   # node: for the AI's work in projects, and the sidebar's tests
     inst=$(formula_ver "$f"); lat=$(latest_ver "$f"); tst=$(tested_ver "$f"); note=""
     if [ -n "$inst" ]; then
       if [ -n "$lat" ] && [ "$inst" != "$lat" ]; then
-        OUTDATED="$OUTDATED $f"; note="update available"
-        case $f in llama.cpp|opencode)
-          if [ -z "$tst" ]; then UPDATE_DEFAULT=n; note="update available (tested version unknown)"
-          elif newer "$lat" "$tst"; then UPDATE_DEFAULT=n; note="update available (newer than tested)"; fi;; esac
+        case $f in llama.cpp|opencode) if newer "$lat" "$tst" && ! newer "$tst" "$inst"; then note="newer than tested, left as is"; fi;; esac
+        [ -n "$note" ] || { OUTDATED="$OUTDATED $f"; note="update available"; }
       fi
     # hf must be Homebrew's own (it bundles hf-xet), so an hf elsewhere on PATH does not count.
     elif [ "$f" != hf ] && command -v "$(cmd_of "$f")" >/dev/null 2>&1; then inst="(outside brew)"; note="installed outside Homebrew, left as is"
@@ -290,7 +287,7 @@ main() {
   # Task 12 (step 10) installs this extra from $REDTEAM.
 
   step 3 "Homebrew"
-  BREW=${INSTALL_BREW:-$(command -v brew 2>/dev/null || true)}
+  BREW=${INSTALL_BREW:-}   # not the one on PATH: an Intel Homebrew from an old Mac refuses to install here
   if [ -z "$BREW" ] && [ -x /opt/homebrew/bin/brew ]; then BREW=/opt/homebrew/bin/brew; fi
   if [ -n "$BREW" ]; then already "$BREW"
   elif dry; then say "  would install Homebrew (asks for your password once)"
@@ -310,10 +307,9 @@ main() {
   else
     q=""; [ -z "$MISSING" ] || q="Install$MISSING"
     [ -z "$OUTDATED" ] || q="${q:+$q and }update$OUTDATED"
-    if [ -n "$MISSING" ]; then UPDATE_DEFAULT=y; fi   # the kit cannot run without the missing tools
-    if ask update "$q?" "$UPDATE_DEFAULT"; then
+    if ask update "$q?" y; then
       [ -z "$MISSING" ] || run "$BREW" install $MISSING
-      [ -z "$OUTDATED" ] || run "$BREW" upgrade $OUTDATED
+      [ -z "$OUTDATED" ] || run "$BREW" upgrade $OUTDATED || say "  Homebrew could not update everything (the reason is above). Going on with what is installed."
     elif [ -n "$MISSING" ]; then die "Lokal cannot run without:$MISSING. Install them (brew install$MISSING) and run this installer again."
     else say "  updates skipped"; fi
   fi
@@ -321,7 +317,8 @@ main() {
   step 5 "Get the kit"
   if [ -d "$INSTALL_DIR/.git" ]; then
     if dry; then already "\"$INSTALL_DIR\" (a re-run pulls updates)"
-    else git -C "$INSTALL_DIR" pull --ff-only || say "  Updates were NOT applied: git could not update the kit (the reason is above; check your connection and any changes you made inside \"$INSTALL_DIR\"). Lokal keeps working with the copy you have. Run the same line again to retry."; fi
+    elif [ "$0" -ef "$INSTALL_DIR/install.sh" ]; then already "\"$INSTALL_DIR\""   # started by Lokal: a newer kit would not fit this script, and updates are asked for first
+    else git -C "$INSTALL_DIR" pull --ff-only || die "  Updates were NOT applied: git could not update the kit (the reason is above; check your connection and any changes you made inside \"$INSTALL_DIR\"). Lokal keeps working with the copy you have. Run the same line again to retry."; fi
   else run git clone -b stable "https://github.com/$REPO.git" "$INSTALL_DIR"; fi
   for q in work projects models; do   # the release ships none of these
     if [ -d "$INSTALL_DIR/$q" ]; then already "$q/"; else run mkdir -p "$INSTALL_DIR/$q"; fi
@@ -406,5 +403,6 @@ main() {
     case $RT_FAILED in *"no longer available"*) say "Red-team skills: failed ($RT_FAILED)";; *) say "Red-team skills: failed ($RT_FAILED) Run the same line again to retry.";; esac
   fi
   [ "$SELFTEST_FAILED" = 0 ] || return 1
+  rm -f "$INSTALL_DIR/.git/lokal-update"   # an update that broke off is finished now: do not undo it
 }
 main "$@"

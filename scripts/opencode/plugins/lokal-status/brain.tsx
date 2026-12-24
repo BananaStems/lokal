@@ -48,8 +48,8 @@ export function createBrain(ctx: any) {
   }
 
   const head = () => git("rev-parse", "--short=10", "HEAD")
-  /** Whether the newest commit is still one that a clean-up starts from. The AI ends with its own, so then it did not finish. */
-  const open = async () => (await git("log", "-1", "--format=%s").catch(() => "")) === SAVED
+  /** Whether files have changed since a commit that a clean-up started from. The AI ends with its own commit, so then it did not finish. */
+  const open = async () => (await git("log", "-1", "--format=%s").catch(() => "")) === SAVED && !!(await git("status", "--porcelain").catch(() => "?"))
   /** Commits all of brain/ as it is, even if nothing is new, for open(). Without the commit check, as an INDEX.md over its budget must be saved too. */
   const commit = async () => {
     await git("add", "--all", "--force")
@@ -102,8 +102,8 @@ export function createBrain(ctx: any) {
     else ctx.ui.toast.show({ variant: now < before ? "success" : "info", message: `Brain clean-up: ${about(before)} characters, now ${about(now)}.` })
   }
 
-  // Lokal was closed in the middle of a clean-up, when the files have changed since.
-  open().then(async (is) => { if (is && (await git("status", "--porcelain"))) unfinished(await head()) }).catch(() => {})
+  // Lokal was closed in the middle of a clean-up.
+  open().then(async (is) => { if (is) unfinished(await head()) }).catch(() => {})
 
   createEffect(() => {
     const j = job(), chat = ctx.data.session
@@ -129,7 +129,6 @@ export function createBrain(ctx: any) {
   const full = () => !job() && size() >= Math.max(LIMIT, kept.left * 1.25)
 
   return {
-    size,
     /** Its size out of the limit, 0 without a brain, and whether a clean-up is under way: what the tank shows. */
     share: () => size() / LIMIT,
     washing: () => !!job(),

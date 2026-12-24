@@ -95,8 +95,8 @@ try:
     put_model()
     script(KIT + "/scripts/agent.sh", f"#!/bin/bash\ntouch '{T}/session'\nexec sleep 600\n")  # stands in for the open session
     script(BIN + "/osascript", f"#!/bin/bash\necho \"$@\" >> '{T}/osascript'\n")
-    script(T + "/server.py", "import http.server as h\nclass H(h.BaseHTTPRequestHandler):\n"
-           "    def do_GET(s): s.send_response(200); s.end_headers(); s.wfile.write(b'{\"status\":\"ok\"}')\n"
+    script(T + "/server.py", "import http.server as h, os\nclass H(h.BaseHTTPRequestHandler):\n"
+           f"    def do_GET(s): wait = os.path.exists('{T}/loading'); s.send_response(503 if wait else 200); s.end_headers(); s.wfile.write(b'Loading model' if wait else b'{{\"status\":\"ok\"}}')\n"
            "    def log_message(*a): pass\nh.ThreadingHTTPServer(('127.0.0.1', 18080), H).serve_forever()\n")
     script(BIN + "/llama-server", f"#!/bin/bash\nexec -a llama-server python3 '{T}/server.py' \"$@\"\n")
 
@@ -110,9 +110,12 @@ try:
     check(healthy(), "closing the launcher window leaves the model running")
 
     before = model_ps("pid")
-    os.remove(T + "/session")
+    os.remove(T + "/session"); open(T + "/loading", "w").close()
     w = Window(START, "projects/demo")
-    check(until(lambda: os.path.exists(T + "/session"), 25) and before != "" and model_ps("pid") == before, "the next start reuses it")
+    waits = until(lambda: b"still loading" in w.out, 10); time.sleep(2)
+    check(waits and model_ps("pid") == before and not os.path.exists(T + "/session"), "the next start waits while the model is still loading")
+    os.remove(T + "/loading")
+    check(until(lambda: os.path.exists(T + "/session"), 25) and before != "" and model_ps("pid") == before, "then it uses that one")
     w.close()
     check(healthy(), "closing the window with a session open leaves the model running")
 

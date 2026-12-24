@@ -76,6 +76,7 @@ def quiet(o, secs):
     return len(o.model.asked) == n
 
 
+def awake(o): return subprocess.run(["pgrep", "-P", str(o.pid), "caffeinate"], capture_output=True, text=True).stdout.split()
 def enter(o): os.write(o.fd, b"\r")
 def esc(o): os.write(o.fd, b"\x1b")
 def twice(o): esc(o); o.until(lambda s: False, .2); esc(o)
@@ -95,7 +96,8 @@ ON, OFF, RUNS = (lambda s: re.search(r"Methhead +ON", s)), (lambda s: re.search(
 
 def on(o, acts=(), verdicts=STUCK * 9):
     """Turns the mode on in the open chat, by default with a judge that is never content."""
-    turn(o); o.until(ASKS); play(o.model, acts, verdicts); enter(o); asked(o, 1); o.until(ON)
+    turn(o); o.until(ASKS); play(o.model, acts, verdicts); enter(o); asked(o, 1)
+    if not o.until(ON): raise AssertionError("the mode did not start")
 
 
 def waiting(o):
@@ -122,7 +124,9 @@ def night():
     check(said.rfind(GONE) > said.rfind(RULES) > 0, "the next request withdraws the rules")
     check(said.count("Sort the brain, steer.") == 1, "a full brain is cleaned up once, while the work goes on")
     os.remove(f"{T}/night/projects/client-site/full")
-    on(o, ["slow"]); o.close(); o = start("night", LOKAL_UI="1", LOKAL_SWITCH=T + "/night.req")
+    on(o, ["slow"]); f = f"{T}/night/cfg/plugins/lokal-status/tui.tsx"; src = open(f).read(); open(f, "w").write(src.replace("◄ Back to projects", "◄ Return to projects"))
+    check(o.until("◄ Return to projects", 8) and o.until(ON) and len(awake(o)) == 1, "an update of Lokal, which loads the plugin again, does not end it")
+    o.close(); o = start("night", LOKAL_UI="1", LOKAL_SWITCH=T + "/night.req")
     o.until("Goal: Build the shed."); check(quiet(o, 2.5) and OFF(o.screen()), "after a kill nothing starts by itself")
     o.type("hello again"); said = asked(o, 1); check(said.rfind(GONE) > said.rfind(RULES) > 0, "and the rules that it left are gone")
     on(o, ["slow"]); o.type("/new"); o.until("Ask anything"); o.type("/tor"); o.until("stop the reply?"); o.type("/tor"); o.until(None, 5); o.close()
@@ -181,7 +185,6 @@ def typed():
 def small():
     """An 80 x 24 window has no sidebar."""
     line = lambda s: re.search(r"◄ projects +Methhead +\d+/\d+ GB", s)
-    awake = lambda: subprocess.run(["pgrep", "-P", str(o.pid), "caffeinate"], capture_output=True, text=True).stdout.split()
     o = start("small", cols=80, rows=24)
     o.type("/methhead"); check(o.until("What to reach"), "/methhead on the start screen: with no goal there is a hint")
     enter(o); check(quiet(o, 1) and ASKS not in o.screen() and "did not start" not in o.screen(), "an empty goal starts nothing")
@@ -191,9 +194,9 @@ def small():
     check(quiet(o, 1) and ASKS not in o.screen() and not line(o.screen()), "esc starts nothing")
     o.type("/methhead"); o.until(ASKS); o.type("Build the shed.", enter=False); play(o.model, ["slow"]); enter(o); said = asked(o, 1)
     check(RULES in said and o.until(lambda s: "Goal: Build the shed." in s and line(s)), "a goal makes a chat and opens it, and the bottom line says Methhead")
-    check(len(awake()) == 1, "the Mac is kept awake")
+    check(len(awake(o)) == 1, "the Mac is kept awake")
     esc(o); o.until(lambda s: "again" in s, 2); esc(o)
-    check(o.until(lambda s: not line(s), 3) and not awake(), "esc during a reply: off, and the Mac may sleep again")
+    check(o.until(lambda s: not line(s), 3) and not awake(o), "esc during a reply: off, and the Mac may sleep again")
     check(quiet(o, 3), "and the AI is asked nothing more")
     o.close()
 

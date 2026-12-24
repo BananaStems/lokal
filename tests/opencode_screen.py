@@ -7,6 +7,8 @@ T = os.path.realpath(tempfile.mkdtemp(prefix="lokal-panels-"))
 # As agent.sh starts OpenCode, so without its own context, connector and path blocks.
 CLI = re.search(r"OPENCODE_CLI_CONFIG_CONTENT='(.+?)'", open(ROOT + "/scripts/agent.sh").read())[1]
 SUMMARY = "## Objective\n- Build the shed\n\n## Work State\n### Completed\n" + "\n".join(f"- Step {i} is done" for i in range(1, 61))
+# OpenCode copies every text that is selected, and a test must not replace what the user has copied.
+NO_CLIPBOARD = '(version 1)(allow default)(deny mach-lookup (global-name "com.apple.pasteboard.1"))'
 MID, DIM = (0, 215, 95), (0, 95, 0)  # the filled and the empty part of the context bar
 results, lock = [], threading.Lock()
 
@@ -90,7 +92,7 @@ class OpenCode:
         self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode  # a character can be split over two reads
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            time.sleep(.2); os.chdir(proj); os.execvpe("opencode", ["opencode", "--standalone", "--auto"], full)
+            time.sleep(.2); os.chdir(proj); os.execvpe("sandbox-exec", ["sandbox-exec", "-p", NO_CLIPBOARD, "opencode", "--standalone", "--auto"], full)
         self.resize(cols, rows)
 
     def resize(self, cols, rows):
@@ -160,10 +162,16 @@ class OpenCode:
 
     def ctrl_x(self, key): os.write(self.fd, b"\x18"); self.until(lambda s: False, .2); os.write(self.fd, key.encode())
 
-    def click(self, text):
+    def at(self, text):
         if not self.until(text): raise AssertionError(f"nothing to click on for {text!r}:\n{self.screen()}")
-        y, x = next((y, "".join(r).index(text)) for y, r in enumerate(self.cells) if text in "".join(r))
-        self.click_at(x + 2, y)
+        return next(("".join(r).index(text) + 2, y) for y, r in enumerate(self.cells) if text in "".join(r))
+
+    def click(self, text): self.click_at(*self.at(text))
+
+    def drag(self, start, end):
+        """Selects from one text to another with the mouse, and lets go there."""
+        (x, y), (to, down) = self.at(start), self.at(end)
+        for code, a, b, key in ((0, x, y, "M"), (32, x + 9, y, "M"), (32, to, down, "M"), (0, to, down, "m")): os.write(self.fd, f"\x1b[<{code};{a + 1};{b + 1}{key}".encode()); self.until(lambda s: False, .1)
 
     def click_at(self, x, y):
         """x, y: the cell, counted from 0."""

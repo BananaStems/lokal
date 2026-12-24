@@ -1,7 +1,7 @@
 """Lokal's panels and the way back to the launcher, in the real OpenCode. Usage: python3 tests/opencode-panels.test.py"""
 import http.server, json, os, re, threading
 
-from opencode_screen import DIM, MID, READY, T, Model, OpenCode, check, request, run
+from opencode_screen import DIM, MID, READY, ROOT, T, Model, OpenCode, check, request, run
 
 
 AMBER, GOAL = (255, 175, 0), "- Launch the new client site by February, with a booking form and one page for each service."  # three lines in the sidebar
@@ -20,6 +20,20 @@ class Connector(Model):
         got = {"initialize": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "stand-in", "version": "1"}}, "tools/list": {"tools": []}}.get(b["method"])
         if got: self.reply(json.dumps({"jsonrpc": "2.0", "id": b["id"], "result": got}), "application/json")
         else: self.send_response(202); self.end_headers()
+
+
+class Asks(Model):
+    """The AI asks a question."""
+    def answer(self, said, sums, tools, out):
+        if not tools: return super().answer(said, sums, tools, out)
+        ask = {"questions": [{"question": "Which colour?", "header": "Colour", "options": [{"label": "Red", "description": "Like a barn"}]}]}
+        out({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "question", "arguments": json.dumps(ask)}}]}); out({}, "tool_calls")
+
+
+class Counts(Model):
+    """Counts how often the sidebar asks whether the model is there."""
+    def do_GET(self):
+        self.server.asked = getattr(self.server, "asked", 0) + (self.path == "/health"); super().do_GET()
 
 
 def side(o): return [r[o.cols - 50:] for r in o.screen().split("\n")]
@@ -75,7 +89,7 @@ def name():
 
 
 def worm():
-    o = OpenCode("worm", goal="- Launch the site by February.", ALL_PROXY="socks5h://127.0.0.1:9", AGENT_PERF="1")
+    o = OpenCode("worm", goal="- Launch the site by February.", LOKAL_START="project-tor.bin", AGENT_PERF="1")
     o.until(READY); o.type("work"); seen = []
     def note(s):
         now = next((w for w in ("THINKING", "DOING", "IDLE") if f" {w} " in s), None)
@@ -110,7 +124,7 @@ def context():
 
 
 def small():
-    o = OpenCode("small", cols=80, rows=24)
+    o = OpenCode("small", cols=80, rows=24, ALL_PROXY="socks5h://127.0.0.1:9", LOKAL_START="project.bin")  # a proxy of the user's own is no Tor
     o.until(READY); o.type("hello"); o.until("Reply number one.")
     check(o.until(lambda s: re.search(r"◄ projects +\d+/\d+ GB", s)) and "STATUS" not in o.screen(), "an 80x24 window has the bottom line, without Tor and Perf when off")
     o.click("◄ projects"); check(o.until(None, 5) and o.code == 0, "the bottom button leaves"); o.close()
@@ -145,22 +159,26 @@ def running_small():
         o.ctrl_x("p"); ok = o.until(want, 5)
         if want: check(ok and "again to leave" in o.screen(), "the warning fits an 80x24 window")
     check(ok and o.code == 0, "by key, too, the second press leaves"); o.close()
+    o = OpenCode("running-twice", cols=80, rows=24); o.until(READY); o.type("slow"); o.until("interrupt")
+    x, y = o.at("◄ projects"); o.click_at(x, y); o.click_at(x, y); check(o.until(None, 5) and o.code == 0, "two quick presses leave, though a double click selects a word elsewhere"); o.close()
 
 
 def dead():
-    o = OpenCode("dead", model=False)
-    o.until(READY); o.type("hello"); check(o.until("not answering", 8), "a dead model shows as not answering"); o.close()
+    o = OpenCode("dead", model=False, goal="1. Ask Dr. Huber. Then paint it.")
+    o.until(READY); o.type("hello"); check(o.until("not answering", 8), "a dead model shows as not answering")
+    check("1. Ask Dr. Huber." in o.screen() and "paint" not in o.screen(), "a number or a short form does not end the goal's first sentence"); o.close()
 
 
 def switches():
-    tor, ngrok, ids = {"ALL_PROXY": "socks5h://127.0.0.1:9"}, {"NGROK_AUTHTOKEN": "dummy-token-7"}, []
+    tor, ngrok, ids = {"LOKAL_START": "project-tor.bin"}, {"NGROK_AUTHTOKEN": "dummy-token-7"}, []
+    assert 'CFGDIR_TOR="$ROOT/scripts/project-tor"' in (sh := open(ROOT + "/scripts/agent.sh").read()) and 'LOKAL_START="$(basename "$OPENCODE_CONFIG_DIR")' in sh
     ui = {"LOKAL_UI": "1", "LOKAL_SWITCH": f"{T}/switches.req"}
     for env, button, want in (({}, "[turn on]", "tor on"), (tor, "[turn off]", "tor off"), (tor, "[turn on]", "ngrok on"), (ngrok, "[turn off]", "ngrok off")):
         o = OpenCode("switches", **ui, **env, LOKAL_CHAT=ids[0] if ids else "")
         o.until(READY)
         if not ids: o.type("hello")
         o.until("Reply number one."); s = o.screen()
-        state = [re.search(rf"║ {n} +{'ON  .turn off' if e in env else 'OFF .turn on'}. +║", s) for n, e in (("Tor", "ALL_PROXY"), ("ngrok", "NGROK_AUTHTOKEN"))]
+        state = [re.search(rf"║ {n} +{'ON  .turn off' if e in env else 'OFF .turn on'}. +║", s) for n, e in (("Tor", "LOKAL_START"), ("ngrok", "NGROK_AUTHTOKEN"))]
         o.click(button); ended = o.until(None, 5) and o.code == 0; got = request("switches") or ""
         check(all(state) and ended and re.fullmatch(want + r" ses_\w+", got), f"the sidebar shows both switches, and a click asks for: {want}, and closes OpenCode")
         if env is ngrok: check("dummy-token" not in s + o.screen(), "the ngrok token is not on the screen")
@@ -202,7 +220,9 @@ def half_typed():
     check(o.until("Reply number one.") and o.until(lambda s: "only half typed" in s and not open(f).read().strip(), 5), "a half-typed message is back in the box after a switch"); o.close()
     by_hand = {"text": "stashed by hand", "files": [], "agents": [], "skills": [], "pasted": [], "mode": "normal"}
     open(f, "w").write(json.dumps({"prompt": by_hand, "timestamp": 1}) + "\n"); o = OpenCode("half", **ui, LOKAL_CHAT=chat)
-    o.until("Reply number one."); check(not o.until("stashed by hand", 2) and "stashed by hand" in open(f).read(), "one stashed by hand earlier stays in the stash"); o.close()
+    o.until("Reply number one."); check(not o.until("stashed by hand", 2) and "stashed by hand" in open(f).read(), "one stashed by hand earlier stays in the stash")
+    o.type("again half typed", enter=False); o.until("again half typed", 3); o.click("◄ Back to projects"); o.until(None, 5); o.close()
+    o = OpenCode("half", **ui); check(o.until("again half typed", 8), "it is back after a visit to the projects, too"); o.close()
 
 
 def running_switch():
@@ -218,6 +238,28 @@ def running_switch():
     o.type("/ngrok"); check(o.until(None, 5) and (request("running-ngrok") or "").startswith("ngrok on ses_"), "the command given again goes ahead"); o.close()
 
 
+def dragged():
+    o = OpenCode("dragged"); o.until(READY); o.type("hello"); o.until("Reply number one."); o.drag("Reply number one.", "◄ Back to projects")
+    check(not o.until(None, 1.5) and "Copied to clipboard" in o.screen(), "a text selection that ends on a button is no click")
+    o.click("◄ Back to projects"); check(o.until(None, 5) and o.code == 0, "the click after it is one"); o.close()
+
+
+def question():
+    o = OpenCode("question", server=Asks, LOKAL_SWITCH=f"{T}/question.req")
+    o.until(READY); o.type("hello"); o.until("Which colour?"); o.click("[turn on]"); o.click("[stop the reply?]")
+    check(o.until(None, 5) and o.code == 0 and (request("question") or "").startswith("tor on ses_"), "a switch closes OpenCode while the AI asks a question, too"); o.close()
+
+
+def again():
+    """An update of Lokal changes the plugin's files while a chat is open, and OpenCode loads them again."""
+    o = OpenCode("again", server=Counts, LOKAL_UI="1"); f = f"{T}/again/cfg/plugins/lokal-status/tui.tsx"; src = open(f).read()
+    o.until(READY); o.type("first"); o.until("Reply number one."); o.ctrl_x("n"); o.until("Ask anything"); o.type("second"); o.until("┃  second"); o.until("Reply number one."); o.ctrl_x("1"); o.until("┃  first")
+    came = []
+    for word in ("Return", "Walk"): open(f, "w").write(src.replace("◄ Back to projects", f"◄ {word} to projects")); came.append(o.until(f"◄ {word} to projects", 8))
+    o.until(lambda s: False, 1); n = o.model.asked; o.until(lambda s: False, 9.2); n = o.model.asked - n
+    check(came == [True, True] and "┃  first" in o.screen() and 2 <= n <= 4, f"changed files are loaded again: the chat stays, and the old ones no longer run {came} {n}"); o.close()
+
+
 def no_switches():
     o = OpenCode("no-switches")
     o.until(READY); o.type("hello"); o.until("Reply number one.")
@@ -228,4 +270,4 @@ def no_switches():
     check(o.until("Tor was not switched", 3) and not o.until(None, 1), "a request that cannot be written is said, and OpenCode stays open"); o.close()
 
 
-run(sidebar, low, name, worm, context, small, fresh, running, running_small, dead, switches, switches_small, chats, half_typed, running_switch, no_switches)
+run(sidebar, low, name, worm, context, small, fresh, running, running_small, dead, switches, switches_small, chats, half_typed, running_switch, dragged, question, again, no_switches)

@@ -15,7 +15,7 @@ Lokal is a local AI-agent setup for Apple Silicon Macs. The model runs on your m
 curl -fsSL https://raw.githubusercontent.com/BananaStems/lokal/stable/install.sh | bash
 ```
 
-The installer pauses once for your Mac password.
+The installer asks one or two questions, and for your Mac password if Homebrew is missing. Stay until the model download starts (about 31 GB). At the end, double-click Lokal on your Desktop and press N to make your first project.
 
 ## Updates
 
@@ -25,7 +25,7 @@ Press V in Lokal, or read [CHANGELOG.md](CHANGELOG.md), for the version history.
 
 ## Web pages
 
-The AI has its own browser, [Obscura](https://github.com/h4ckf0r0day/obscura), separate from yours: it has none of your logins, and forgets everything when you leave the project. It reports nothing to its maker, hides that a program drives it, and blocks known trackers. A filter outside the browser refuses about 92,000 tracker and advertising addresses ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT licence). No list catches every tracker, and a website can always record visits to its own pages.
+The AI has its own browser, [Obscura](https://github.com/h4ckf0r0day/obscura), separate from yours: it has none of your logins, and forgets everything when you leave the project. It reports nothing to its maker, hides that a program drives it, and blocks known trackers. A filter outside the browser refuses about 92,000 tracker and advertising addresses ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT licence; some lists inside it are for non-commercial use only, see the notes in `scripts/trackers/hosts`). No list catches every tracker, and a website can always record visits to its own pages.
 
 ## ngrok
 
@@ -52,7 +52,7 @@ The notes as they were are saved first, in the history of the `brain` folder. If
 
 ## Switches inside a chat
 
-Click Tor or ngrok in the sidebar, or type `/tor` or `/ngrok`. The chat closes and opens again in the new mode, with anything you had half typed. That takes a few seconds, or up to about 30 if Tor has to start.
+Click Tor or ngrok in the sidebar, or type `/tor` or `/ngrok`. The chat closes and opens again in the new mode, with anything you had half typed. That takes a few seconds, or up to about a minute if Tor has to start.
 
 - Turning Tor off, or ngrok on, asks you first, in Lokal's own window where the AI cannot answer. With no ngrok token saved, Lokal asks for one and saves it for every project.
 - Everything the AI started in the project stops, such as test servers and tunnels. This also happens when you leave a project or close the window. Ask the AI to start them again.

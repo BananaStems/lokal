@@ -6,7 +6,7 @@ from opencode_screen import READY, ROOT, T, Model, OpenCode, check, run
 
 # The screen does not show full(), so these tests use a copy of the plugin that notes each new value of it in a file.
 kit = f"{T}/kit"; shutil.copytree(ROOT + "/scripts/project/plugins", kit + "/scripts/project/plugins"); opencode_screen.ROOT = kit
-plugin = kit + "/scripts/project/plugins/lokal-status/brain.tsx"; src = open(plugin).read(); at = "  return {\n    size,"
+plugin = kit + "/scripts/project/plugins/lokal-status/brain.tsx"; src = open(plugin).read(); at = "  return {\n    /** Its size"
 assert at in src; open(plugin, "w").write(src.replace(at, '  createEffect(() => require("node:fs").appendFileSync("../../full", `${full()} `))\n' + at))
 JOB = re.search(r"const JOB = `(.+?)(?<!\\)`", src, re.S)[1].replace("\\`", "`")
 # What the stand-in AI does first and last: note what the brain's newest commit holds, and commit its own work.
@@ -131,7 +131,8 @@ def cleans():
     kept = {f: open(p).read() if os.path.exists(p := f"{T}/cleans/saved/{f}") else None for f in had}
     check(kept == had, f"all of the old brain was in a commit before the AI's first command: new and ignored notes, and an INDEX.md over its budget {[f for f in had if kept[f] != had[f]]}")
     check(o.until(lambda s: covers(o)[0] > 5 > covers(o)[1], 6), f"and the brain is green again {covers(o)}")
-    check((before, during, full(o)[-1]) == ("true", "false", "false"), "full() is true before, false during and after"); o.close()
+    check((before, during, full(o)[-1]) == ("true", "false", "false"), "full() is true before, false during and after")
+    o.model.job = "true"; yes(o); check(o.until(lambda s: "Brain clean-up: 6,100 characters, now 6,100." in toast(o), 12), "one that finds nothing to do is over, too"); o.close()
 
 
 def lost():

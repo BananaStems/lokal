@@ -188,8 +188,8 @@ def take_request(kit, name):
 
 
 class State:
-    def __init__(self, projects, tor=False, perf=False):
-        self.projects, self.tor, self.perf, self.selected = list(projects), tor, perf, 0
+    def __init__(self, projects):
+        self.projects, self.tor, self.perf, self.selected = list(projects), False, False, 0
         # For the whole run of Lokal: performance mode is set up; Low Power Mode as it was before that ("<AC> <battery>");
         # Tor has been explained; the window has been asked to grow.
         self.kept, self.lpm, self.explained, self.widened = False, None, False, False

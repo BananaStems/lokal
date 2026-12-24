@@ -12,6 +12,7 @@ BK, DIM, FRAME, LO, MID, HI, WHITE, AMBER = 16, 22, 28, 35, 41, 120, 194, 214
 LOW = {BK: 0, DIM: 2, FRAME: 2, LO: 2, MID: 2, HI: 2, WHITE: 7, AMBER: 3}
 PIXEL = {"r": DIM, "k": BK, "d": FRAME, "m": MID, "l": HI, "w": WHITE, " ": BK}
 PAIRS = {}
+LPM_NOTE = os.path.join(os.path.dirname(state.BACKUP_NOTE), "low-power-mode")  # "<pid> <AC> <battery>" as it was, for the next start: a closed window cannot ask for the password
 SHOWN = 4  # project rows on screen
 PAGE = 17  # lines of a page on screen
 ROWS, COLS = 40, 140  # OpenCode hides its sidebar in a smaller window
@@ -41,20 +42,20 @@ class Poller(threading.Thread):
         self.paused = False
 
     def run(self):
-        last_tor, first = 0.0, True
+        last_tor, first = -30.0, True
         while True:
             if self.paused:
                 time.sleep(.25)
                 continue
             for key, fn in (("machine", status.machine), ("model", status.model)) + (
-                    (("tor", status.tor),) if time.time() - last_tor >= 30 else ()) + (
+                    (("tor", status.tor),) if time.monotonic() - last_tor >= 30 else ()) + (
                     (("warn", status.version_warning), ("updates", lambda: status.updates(self.history))) if first else ()):
                 try:
                     self.snap[key] = fn()
                 except Exception:
                     pass
                 if key == "tor":
-                    last_tor = time.time()
+                    last_tor = time.monotonic()
             first = False
             time.sleep(2)
 
@@ -211,7 +212,10 @@ def ask(win, title, text="", err="", typed=True, keys=(("ENTER", "Confirm"), ("E
             cap(w, 10 if typed else 6, x, k, what)
             x += len(k) + len(what) + 6
         y0, x0 = w.getbegyx()
-        win.move(y0 + 6, x0 + min(5 + len(buf), 77))
+        try:
+            win.move(y0 + 6, x0 + min(5 + len(buf), 77))
+        except curses.error:
+            pass  # the window was made smaller
         win.refresh()
         try:
             k = win.get_wch()
@@ -250,14 +254,14 @@ def one_folder(raw):
     return os.path.expanduser(parts[0]) if parts else None
 
 
-def new_project(win, kit, existing):
+def new_project(win, kit):
     """Ask for a name and an optional folder, create the project. Returns its name, or None if cancelled."""
     err = ""
     while True:  # name
         name = ask(win, "New project name", "Lower-case letters, digits and hyphens, like client-site", err)
         if not name:
             return None
-        err = state.valid_project_name(name.strip(), existing) or ""
+        err = state.valid_project_name(name.strip(), state.list_projects(kit)) or ""
         if not err:
             name = name.strip()
             break
@@ -466,6 +470,8 @@ def restore_low_power(kit, st):
         ac, batt = ("1" if was + now == "10" else "0" for was, now in zip(st.lpm.split(), low_power(kit).split()))
         subprocess.run([os.path.join(kit, "scripts", "start.sh"), "--lpm-restore"],
                        env={**os.environ, "PERF_RESTORE_LPM_AC": ac, "PERF_RESTORE_LPM_BATT": batt})
+        if os.path.exists(LPM_NOTE):
+            os.unlink(LPM_NOTE)
     st.lpm, st.kept = None, False
 
 
@@ -485,6 +491,10 @@ def session(win, kit, st, chat):
             restore_low_power(kit, st)
         elif st.lpm is None:
             st.lpm = low_power(kit)
+            if "1" in st.lpm:
+                os.makedirs(os.path.dirname(LPM_NOTE), exist_ok=True)
+                with open(LPM_NOTE, "w") as f:
+                    f.write(f"{os.getpid()} {st.lpm}")
         tty = termios.tcgetattr(0)
         argv, env = state.start_command(st, kit, chat)
         code = subprocess.run(argv, env={**os.environ, **env}).returncode
@@ -528,7 +538,7 @@ def run(win, kit, st):
         if action == "history" and st.history:
             page(win, *notes(st.history))
         if action == "new":  # also Enter on an empty list
-            name = new_project(win, kit, st.projects)
+            name = new_project(win, kit)
             st.projects = state.list_projects(kit)
             st.selected = min(st.selected, max(len(st.projects) - 1, 0))
             if name in st.projects:
@@ -561,9 +571,20 @@ def run(win, kit, st):
 
 def main():
     kit = os.path.realpath(sys.argv[1]) if len(sys.argv) > 1 else os.path.realpath(os.path.join(HERE, "..", ".."))
-    locale.setlocale(locale.LC_ALL, "")
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:  # the shell names one macOS lacks, such as en_US.utf8 from a Linux profile
+        locale.setlocale(locale.LC_ALL, "en_US.UTF-8")
     st = state.State(state.list_projects(kit))
     st.history = state.history(kit)
+    try:
+        with open(LPM_NOTE) as f:
+            pid, was = f.read().split(" ", 1)
+        os.kill(int(pid), 0)  # that window is still open and puts it back itself
+    except ProcessLookupError:
+        st.lpm = was
+    except (OSError, ValueError):
+        pass
     try:
         action = curses.wrapper(run, kit, st)  # endwin runs on return
     finally:

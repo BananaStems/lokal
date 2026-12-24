@@ -4,7 +4,6 @@
 #   scripts/start.sh [projects/<name>]   START_DRYRUN=1 prints the agent.sh line instead of acting
 #   scripts/start.sh --stop-model        stops the hidden model server (the launcher's M key)
 #   scripts/start.sh --lpm-restore       turns Low Power Mode back on where PERF_RESTORE_LPM_AC, _BATT = 1 (the launcher, once)
-#   scripts/start.sh --match             reads `ps -axo pid=,ppid=,command=` lines, prints "<pid> <kind>" it may stop
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT" || exit 1
@@ -27,9 +26,8 @@ match_procs() {
       }
     }'
 }
-[ "${1:-}" = --match ] && { match_procs; exit 0; }
 
-# Background LaunchAgents performance mode may stop: reads labels on stdin, prints all but those matching the keep list
+# What performance mode may stop, apps and background LaunchAgents: reads labels on stdin, prints all but those matching the keep list
 # (VPN, password managers, security/MDM, sync and backup, Apple's own), case-insensitive substrings.
 agents_filter() {
   grep -v -i -E '^(sh\.brew|homebrew\.mxcl)\.' |  # brew services are handled (and Tor kept) by the services step
@@ -41,8 +39,6 @@ agents_filter() {
     -e netskope -e tailscale -e wireguard -e okta -e duo -e jumpcloud -e munki -e arq -e bombich -e enpass -e nordpass \
     -e keepass | grep .
 }
-[ "${1:-}" = --agents-filter ] && { agents_filter; exit 0; }
-[ "${1:-}" = --apps-filter ] && { agents_filter; exit 0; }  # the same keep list covers apps (other people's VPN, password and security apps stay)
 
 # Reads `pmset -g custom` on stdin, prints "<AC> <battery>" lowpowermode values (0 when absent).
 lpm_parse() {
@@ -64,6 +60,7 @@ stop_model() { [ -z "$(pids model)" ] || { kill $(pids model) 2>/dev/null; gone 
 [ "${1:-}" = --stop-model ] && { stop_model; exit 0; }
 holder() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 { print $1 " (pid " $2 ")" }'; }
 healthy() { [ -n "$(pids model)" ] && curl -s -m2 http://127.0.0.1:8080/health | grep -q '"ok"'; } # ours only: another server on :8080 must not pass
+loading() { [ -n "$(pids model)" ] || return 1; local c; c=$(curl -s -m2 -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/health); [ $? = 7 ] || [ "$c" = 503 ]; }  # 7: its port is not open yet
 say() { printf '\033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf 'start: %s\n' "$*" >&2; }
 die() { printf '\033[31m✗\033[0m start: %s\n' "$*" >&2; exit 1; }
@@ -176,9 +173,11 @@ if [ "$TOR" = 1 ]; then
   old="$(pids tor-agent) $(pids tor-browser)"
   if [ -n "${old// /}" ]; then
     say "closing the earlier Tor session"
+    # Its agent.sh stops leftovers, then this project's browser: wait for it too, or it stops the new session's browser.
+    shells=$(for p in $(pids tor-agent); do ps -o ppid= -p "$p"; done)
     kill $old 2>/dev/null
-    # A late-exiting old agent.sh would run its exit trap and stop the new session's browser (same scratch dir).
     gone tor-agent 10 || kill -9 $(pids tor-agent) 2>/dev/null; gone tor-browser 10 || kill -9 $(pids tor-browser) 2>/dev/null
+    for _ in $(seq 1 15); do kill -0 $shells 2>/dev/null || break; sleep 1; done
   fi
   for port in 9222 9224; do
     for _ in 1 2 3 4 5; do [ -z "$(holder $port)" ] && break; sleep 1; done
@@ -198,6 +197,9 @@ fi
 
 # 4. Model: reuse a healthy server; otherwise replace a stuck one and start it hidden, so there is no window to close by accident.
 MODEL_LOG="$HOME/Library/Logs/Lokal/model.log"  # outside the kit, where the sandboxed agents can neither read nor write it
+if [ -z "${RESTART_MODEL:-}" ] && loading; then   # another window, or this one before a Ctrl-C, has just started it
+  say "the model is still loading"; for _ in $(seq 1 180); do loading || break; printf .; sleep 1; done; echo
+fi
 if [ -z "${RESTART_MODEL:-}" ] && healthy; then
   say "model already running"
 else

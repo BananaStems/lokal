@@ -33,10 +33,7 @@ on_exit() {
   local said; [ -z "$MARK" ] || said=$(trap '' HUP INT; exec "$ROOT/scripts/stop-leftovers" "$MARK" </dev/null 2>&1) || { LEFT=1; echo "$said" >&2; }
   [ "$STOP_TOR" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" >/dev/null 2>&1
   [ "$STOP_OPEN" = 1 ] && "$TOR_BROWSER" stop "$SCRATCH" --open >/dev/null 2>&1
-  # Last: this may wait for a password, and the browsers must be gone by then.
-  [ "${PERF_RESTORE_LPM_AC:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -c lowpowermode 1 2>/dev/null || LPM_WARN=1; }
-  [ "${PERF_RESTORE_LPM_BATT:-0}" = 1 ] && { sudo -p "Mac password, to turn Low Power Mode back on: " pmset -b lowpowermode 1 2>/dev/null || LPM_WARN=1; }
-  [ -z "${LPM_WARN:-}" ] || echo "Turn Low Power Mode back on in System Settings." >&2
+  "$ROOT/scripts/start.sh" --lpm-restore   # last: this may wait for a password, and the browsers must be gone by then
   [ "$LEFT" = 0 ] || exit 1   # the launcher shows the reason and does not switch
   return 0
 }
@@ -100,7 +97,9 @@ PROFILE="$ROOT/scripts/agent.sb"; PROFILE_ARGS=()
 export OPENCODE_DISABLE_MODELS_FETCH=1   # else every start contacts OpenCode's maker for a model list the kit never uses
 export OPENCODE_DISABLE_AUTOUPDATE=1   # Homebrew updates it, through the installer; the sandbox would refuse anyway
 export OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["-opencode.sidebar.context","-opencode.sidebar.mcp","-opencode.sidebar.footer"]}'   # Lokal's sidebar shows the first two itself, and no project path
-export PIP_CACHE_DIR="${SCRATCH%/tmp}/cache/pip"   # pip ignores XDG on macOS; ~/Library/Caches is outside the sandbox
+export PIP_CACHE_DIR="${SCRATCH%/tmp}/cache/pip" npm_config_cache="${SCRATCH%/tmp}/cache/npm"   # their own places in the home folder are closed
+# git stops at every call when its settings include a file that the sandbox hides, so then it goes without them.
+if grep -qsi '^[[:space:]]*\[include' "$HOME/.gitconfig" "$HOME/.config/git/config"; then export GIT_CONFIG_GLOBAL=/dev/null; fi
 if [ "$TOR" = 1 ]; then
   NET=tor
   "$TOR_CHECK" status || exit 1                      # refuse if Tor is not bootstrapped (message from tor-check)
@@ -121,7 +120,7 @@ if [ -n "${AGENT_DRYRUN:-}" ]; then
   echo "OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR"
   echo "XDG_DATA_HOME=${XDG_DATA_HOME:-}"
   if [ -z "${NGROK_AUTHTOKEN:-}" ]; then echo NGROK=off; elif [ "$TOR" = 1 ]; then echo NGROK=tor; else echo NGROK=on; fi
-  echo "PIP_CACHE_DIR=$PIP_CACHE_DIR"
+  echo "PIP_CACHE_DIR=$PIP_CACHE_DIR"; echo "npm_config_cache=$npm_config_cache"; echo "GIT_CONFIG_GLOBAL=${GIT_CONFIG_GLOBAL:-}"
   echo "would run: env -u XDG_STATE_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME opencode service stop"
   echo "OPENCODE_DISABLE_PROJECT_CONFIG=${OPENCODE_DISABLE_PROJECT_CONFIG:-}"; echo "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
   [ "$TOR" = 1 ] && { echo "ALL_PROXY=$ALL_PROXY"; echo "NO_PROXY=$NO_PROXY"; }
@@ -145,9 +144,9 @@ if [ "$TOR" = 1 ]; then
 else
   mkdir -p "$SCRATCH"
   if "$TOR_BROWSER" start "$SCRATCH" --open >/dev/null; then STOP_OPEN=1
-  elif h=$(lsof -nP -t -iTCP:9223 -sTCP:LISTEN 2>/dev/null | head -1) && [ -n "$h" ]; then
+  elif h=$(lsof -nP -t -iTCP:9223 -iTCP:9225 -sTCP:LISTEN 2>/dev/null | xargs) && [ -n "$h" ]; then
     # The agent could drive that browser and read the other session's pages, so do not start beside it.
-    echo "refusing to start: another session's browser holds port 9223 (pid $h). Close that session, or run: kill $h" >&2; exit 1
+    echo "refusing to start: another session's browser is running (pid $h). Close that session, or run: kill $h" >&2; exit 1
   else echo "Browser not started; this session has no web browser." >&2; fi
 fi
 export LOKAL_START="$(basename "$OPENCODE_CONFIG_DIR")$SEC.bin"   # the saved start of this mode: scripts/session-start

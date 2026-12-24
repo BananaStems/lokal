@@ -6,7 +6,7 @@ Newest first. The top version is the one people are offered when they open Lokal
 - Lokal checks for a new version when it opens, shows what is new and asks before it updates.
 - Press V for the version history.
 - New browser for the AI: Obscura replaces Chrome. It reports nothing to its maker, blocks known trackers, and opens some sites that turned Chrome away. Updating downloads about 71 MB. Your own Chrome is not touched.
-- Leaving a project brings you back to Lokal, so you can open another one.
+- Leaving a project brings you back to Lokal, so you can open another one. A half-typed message is still there if you return within 10 minutes.
 - The sidebar is wider and shows the project's goal, its status and how full the chat is.
 - Methhead mode: the AI works on the project's goal until it is met and asks you nothing. Click Methhead in the sidebar, or type /methhead.
 - A brain floats in a tank in the sidebar and grows with the project's notes. Click it and the AI sorts them and drops repeats.
@@ -18,7 +18,10 @@ Newest first. The top version is the one people are offered when they open Lokal
 - Press O to show a project's output in Finder.
 - Press K to save an ngrok token. Projects can then open a public tunnel when you ask, through Tor in Tor mode, and leaving the project closes it.
 - Performance mode names the apps it will quit and asks first.
-- The model download uses less memory.
+- The model download uses less memory, and one that stopped goes on even when the disk has less than 40 GB left.
+- The AI can no longer stop your other programs, press keys, use the camera or the microphone, or read passwords saved by git and the databases of Homebrew.
+- Opening a project while the model still loads waits for it.
+- If you close the window in performance mode, Low Power Mode comes back the next time you open Lokal.
 
 ## 1.2 - 23/12/2026
 - New AI model: Swift Heretic. Updating to it downloads about 31 GB.

@@ -19,8 +19,8 @@
       }
     }
   },
-  // Compact at ~236k: 10% (~26k) kept free covers the longest reply (8k thinking + answer, 24.5k cap).
-  "compaction": { "auto": true, "buffer": "10%", "keep": { "tokens": 20000 } },
+  // 26k kept free, whatever the context size, covers the longest reply (8k thinking + answer, 24.5k cap).
+  "compaction": { "auto": true, "buffer": 26000, "keep": { "tokens": 20000 } },
   // --auto approves everything except these. Shell matching is best effort (docs), so this is a guard, not a sandbox.
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "deny" },

@@ -26,7 +26,7 @@ class Lokal:
         for p in ("alpha", "beta"): os.makedirs(f"{kit}/projects/{p}")
         shutil.copytree(ROOT + "/scripts", kit + "/scripts", symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
         src = open(kit + "/scripts/start.sh").read()
-        for line, new in (("pids() {", "pids() { :; }"), ("holder() {", "holder() { :; }"), ("healthy() {", f"healthy() {{ [ ! -e '{d}/loading' ]; }}")):
+        for line, new in (("pids() {", f"pids() {{ [ \"$1\" != tor-agent ] || ! p=$(cat '{d}/old-tor' 2>/dev/null) || ! kill -0 \"$p\" 2>/dev/null || echo \"$p\"; }}"), ("holder() {", "holder() { :; }"), ("healthy() {", f"healthy() {{ [ ! -e '{d}/loading' ]; }}")):
             src, n = re.subn(r"^" + re.escape(line) + r".*$", lambda m: new, src, flags=re.M)
             assert n == 1, "start.sh changed: this test must not see real processes"
         script(kit + "/scripts/start.sh", src)
@@ -115,7 +115,7 @@ def widening():
     w = Lokal("widening"); w.home(); w.type("\n")
     check(w.until("\x1b[8;40;140t"), "a small window is asked to grow")
     w.until("SESSION-OPEN"); w.leave(); w.home(); w.type("\n"); w.until("SESSION-OPEN", 5)
-    w.leave(); check(b"\x1b[8;" not in w.out and w.home(), "but only once"); w.type("q"); w.until(None)
+    w.leave(); check(w.home() and w.all.count(b"\x1b[8;40;140t") == 1, "but only once"); w.type("q"); w.until(None)
 
 
 def loading():
@@ -142,6 +142,31 @@ def performance():
     check("perf= " in w.read("sessions")[-1] and open(w.lpm).read().split() == ["0", "1"], "turning it off puts Low Power Mode back, on battery only")
     w.leave(); w.home(); w.type("p"); time.sleep(.3); w.type("\n"); w.until("Go back"); w.open(); w.leave(); w.home(); n = len(w.read("sudo")); w.type("q")
     check(w.until(None) and w.code == 0 and open(w.lpm).read().split() == ["0", "1"] and len(w.read("sudo")) == n + 1, "so does quitting")
+
+
+def closed_window():
+    """The window is closed in performance mode: the next start puts Low Power Mode back."""
+    w = Lokal("closed", lpm=(0, 1)); w.home(); w.type("p"); time.sleep(.3); w.type("\n"); w.until("Go back"); w.open(); first = w.pid, w.fd
+    lpm = lambda: open(w.lpm).read().split()
+    w.start(); w.home(); w.type("q"); w.until(None); check(lpm() == ["0", "0"], "a second window leaves the performance mode of the first alone")
+    os.kill(first[0], 9); os.waitpid(first[0], 0); os.close(first[1]); w.start(); w.home(); w.type("q")
+    check(w.until(None) and lpm() == ["0", "1"], "after a closed window the next start puts Low Power Mode back"); n = len(w.read("sudo"))
+    w.start(); w.home(); w.type("q"); check(w.until(None) and len(w.read("sudo")) == n, "and asks for the password only once")
+
+
+def making():
+    """A new project, on a Mac whose shell names a language macOS lacks, in a window that is made tiny."""
+    w = Lokal("making", before=lambda w: w.env.update(LC_ALL="en_US.utf8")); check(w.home(), "a language setting that macOS lacks does not stop Lokal")
+    w.type("n"); w.until("New project name"); w.until("Cancel"); new = w.kit + "/projects/gamma"; os.makedirs(new); open(new + "/plan.txt", "w").write("the newer plan")
+    size = lambda rows: (fcntl.ioctl(w.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, 80, 0, 0)), time.sleep(.5), w.until("\0", .2))
+    size(5); size(24); check(w.code is None, "nor does a window made tiny while it asks")
+    w.type("gamma\n"); check(w.until("already") and open(new + "/plan.txt").read() == "the newer plan", "a project made in the meantime is not overwritten"); w.type("\x1b"); w.home(); w.type("q"); w.until(None)
+
+
+def other_model():
+    sys.path.insert(0, ROOT + "/scripts"); from dash import status
+    status.fetch = lambda url: '{"status":"ok"}'; status._out = lambda *a: (1, ""); check(status.model()["state"] == "off", "another program on the model's port is not taken for the model")
+    status.fetch = lambda url: None; status._out = lambda *a: (0, "1"); check(status.model()["state"] == "loading", "the AI model that hangs can still be stopped")
 
 
 def folders():
@@ -248,6 +273,16 @@ def tor_down():
     w.wish("tor off ses_a1"); w.leave("fail"); w.until("Press Enter"); w.type("\n"); check(w.home() and len(w.read("sessions")) == 2, "a session that fails switches nothing"); w.type("q"); w.until(None)
 
 
+def old_tor():
+    """An earlier Tor session: its agent.sh still tidies up, and stops this project's browser, when its OpenCode has gone."""
+    w = Lokal("old-tor"); w.home(); w.type("t"); time.sleep(.3); w.type("\n"); w.until("Go back")
+    old = subprocess.Popen(["/bin/bash", "-c", f"trap \"/bin/sleep 2; touch '{w.d}/tidied'\" EXIT; /bin/sleep 60 & echo $! > '{w.d}/old-tor'; wait"])
+    threading.Thread(target=old.wait).start()  # as its Terminal window would: a dead program that nobody waits for still counts as running
+    while not os.path.exists(w.d + "/old-tor"): time.sleep(.1)
+    check(w.open() and os.path.exists(w.d + "/tidied"), "a new Tor session waits until the earlier one has tidied up")
+    w.leave(); w.home(); w.type("q"); w.until(None)
+
+
 def requests():
     """The AI can write the request file too."""
     sys.path.insert(0, ROOT + "/scripts"); from dash import state
@@ -306,7 +341,7 @@ def guard(fn):
 
 
 # curses sends only the letters that changed, so these tests look for text on a cleared line or for what happened on disk.
-jobs = [threading.Thread(target=guard, args=(f,)) for f in (switching, widening, loading, tor, tor_switch, tor_down, requests, performance, folders, updating, ngrok, ngrok_switch, changelog, by_hand)]
+jobs = [threading.Thread(target=guard, args=(f,)) for f in (switching, widening, loading, tor, tor_switch, tor_down, old_tor, requests, performance, closed_window, making, other_model, folders, updating, ngrok, ngrok_switch, changelog, by_hand)]
 try:
     for j in jobs: j.start()
     for j in jobs: j.join(60)

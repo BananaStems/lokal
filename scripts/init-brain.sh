@@ -9,12 +9,13 @@ for f in "$B" "$B/.git" "$B/INDEX.md" "$B/notes"; do
   [ -L "$f" ] && { echo "refusing: $f is a symlink" >&2; exit 2; }
 done
 mkdir -p "$B/notes"
-[ -f "$B/INDEX.md" ] || cp "$ROOT/scripts/project/INDEX.template.md" "$B/INDEX.md"
+# Its own settings, set at every start: signing, or a name missing in the user's git settings, would block every commit of the agent.
+arm() { git -C "$B" config core.hooksPath "$ROOT/scripts/hooks" && git -C "$B" config user.name Lokal && git -C "$B" config user.email lokal@localhost && git -C "$B" config commit.gpgsign false; }
+[ -s "$B/INDEX.md" ] || cp "$ROOT/scripts/project/INDEX.template.md" "$B/INDEX.md"
 if [ -d "$B/.git" ]; then
-  git -C "$B" config core.hooksPath "$ROOT/scripts/hooks"  # re-arm the commit check if it was lost
-  exit 0
+  arm; exit 0
 fi
-git -C "$B" init -q && git -C "$B" config core.hooksPath "$ROOT/scripts/hooks" && git -C "$B" add -A
+git -C "$B" init -q && arm && git -C "$B" add -A
 if ! git -C "$B" commit -qm "Brain created"; then
   rm -rf "$B/.git"  # only the repo just made here; the brain files stay as they were
   echo "fix $B/INDEX.md as above, then run again" >&2; exit 1

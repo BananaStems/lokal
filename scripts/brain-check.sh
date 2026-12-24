@@ -13,7 +13,7 @@ for s in Goal Doing Next Done Decisions Notes; do
 done
 
 # shortcut: catches case/punctuation repeats only, not reworded ones; the agent condenses those.
-dup=$(grep '^- ' "$f" | tr '[:upper:]' '[:lower:]' | tr -d '[:punct:]' | sort | uniq -d | head -1)
+dup=$(grep '^- ' "$f" | tr '[:upper:]' '[:lower:]' | tr -d '[:punct:]' | LC_ALL=C sort | LC_ALL=C uniq -d | head -1)  # C: other settings take all lines of a foreign script for the same
 [ -z "$dup" ] || { echo "duplicate item: $dup"; exit 1; }
 
 echo "INDEX.md ~$tokens/$cap tokens"

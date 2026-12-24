@@ -154,10 +154,12 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
     ctx.data.on("session.deleted", mine(() => end("Its chat was deleted."))),
     ctx.data.on("server.connected", () => { if (chat()) look() }), // events may be missing
   ]) onCleanup(off)
+  onCleanup(() => awake?.kill())
 
-  // LOKAL_CHAT is set after a Tor or ngrok switch, to the chat that was open: the mode goes on, whichever that was. Any other start ends what an earlier run left on.
+  // LOKAL_CHAT is set after a Tor or ngrok switch, to the chat that was open: the mode goes on, whichever that was. So it does when an update of
+  // Lokal loads the plugin again in an open chat. Any other start ends what an earlier run left on.
   const old = ruled.chat
-  if (old && process.env.LOKAL_CHAT) begin(old)
+  if (old && (process.env.LOKAL_CHAT || ctx.ui.router.current().type !== "home")) begin(old)
   else if (old) unrule(old).catch(() => {}).then(forget)
 
   return {

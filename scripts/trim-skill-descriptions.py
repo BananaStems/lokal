@@ -4,9 +4,9 @@
 Only the description loads into every prompt; the body loads when the skill triggers.
 The first sentence is enough for the model to pick the skill. Idempotent. Only the
 description value changes: the body and every other frontmatter field stay byte-for-byte.
-Re-sync workflow: re-copy skills from upstream, then run this again.
+Give it a folder of copied skills only: it cuts skills of your own too.
 
-Usage: python3 scripts/trim-skill-descriptions.py [skills_dir] [--descriptions file.tsv]   (default: skills/)
+Usage: python3 scripts/trim-skill-descriptions.py <skills_dir> [--descriptions file.tsv]
 --descriptions: after trimming, set the description of each `name<TAB>description` line in the file.
 """
 import json, re, sys, pathlib, yaml
@@ -106,7 +106,7 @@ if __name__ == "__main__":
     tsv = args.pop(args.index("--descriptions") + 1) if "--descriptions" in args else None
     if tsv is not None:
         args.remove("--descriptions")
-    root = pathlib.Path(args[0] if args else "skills")
+    root = pathlib.Path(args[0])
     before = after = n = 0
     for p in sorted(root.glob("*/SKILL.md")):
         b, a = trim_file(p)
