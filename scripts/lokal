@@ -1,0 +1,8 @@
+#!/bin/bash
+# `lokal`, the command from Homebrew (BananaStems/homebrew-tap): opens Lokal. The first time, or when an install broke off, it runs the
+# installer: the same one as the install line in README.md. INSTALL_DIR: another folder than ~/Lokal.
+kit=${INSTALL_DIR:-$HOME/Lokal}
+if [ -x "$kit/scripts/launch" ] && ls "$kit"/models/*/*-00002-of-00002.gguf >/dev/null 2>&1; then exec "$kit/scripts/launch" "$@"; fi
+installer=$(curl -fsSL https://raw.githubusercontent.com/BananaStems/lokal/stable/install.sh) ||
+  { echo "lokal: the installer could not be fetched from GitHub. Check your connection, then type lokal again." >&2; exit 1; }
+exec /bin/bash -c "$installer" lokal

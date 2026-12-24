@@ -30,4 +30,13 @@ a=$(git -C "$PUB" commit-tree -m a 'HEAD~1^{tree}'); a=$(git -C "$PUB" commit-tr
 echo mine > "$KIT/mine"; git -C "$KIT" add mine; git -C "$KIT" commit -qm mine; install < "$ROOT/install.sh"; check "a public history written anew: a kit with a commit of its own is kept" [ "$? $(version) $(git -C "$KIT" log -1 --format=%s)" = "1 new mine" ]
 git -C "$KIT" reset -q --hard HEAD~1; echo mine >> "$KIT/CHANGELOG.md"; install < "$ROOT/install.sh"; check "one with a file changed by hand too" [ "$? $(version | tail -1)" = "1 mine" ]
 git -C "$KIT" checkout -q CHANGELOG.md; install < "$ROOT/install.sh"; check "and one that holds an older public version moves over to it" [ "$? $(version)" = "0 newer" ]
+# `lokal`, the command from Homebrew: opens a finished Lokal, else fetches the installer and runs it.
+lokal() { env -i HOME="$T/brewed home" PATH="$T/bin:/usr/bin:/bin" "$ROOT/scripts/lokal" "$@" > "$T/out" 2>&1; }
+K="$T/brewed home/Lokal"; prog "$T/bin/curl" 'case "$*" in *BananaStems/lokal/stable/install.sh) echo "echo installer ran; exit 7" ;; *) exit 22 ;; esac'
+lokal; check "lokal: nothing installed yet, so it runs the installer" [ "$? $(cat "$T/out")" = "7 installer ran" ]
+mkdir -p "$K/scripts" "$K/models/m"; prog "$K/scripts/launch" 'echo "opened $# $1"'; touch "$K/models/m/x-00001-of-00002.gguf"
+lokal; check "lokal: half a model, so it runs the installer again" [ "$? $(cat "$T/out")" = "7 installer ran" ]
+touch "$K/models/m/x-00002-of-00002.gguf"; lokal "projects/a b"; check "lokal: opens a finished Lokal with its arguments" [ "$? $(cat "$T/out")" = "0 opened 1 projects/a b" ]
+rm -rf "$K"; prog "$T/bin/curl" 'echo "echo half an installer ran"; exit 56'
+lokal; check "lokal: a download that breaks off runs nothing and says so" [ "$? $(grep -c ran "$T/out") $(grep -c "type lokal again" "$T/out")" = "1 0 1" ]
 [ "$fails" = 0 ]
