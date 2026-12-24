@@ -2,6 +2,15 @@
 
 Newest first. The top version is the one people are offered when they open Lokal.
 
+## 1.4 - 24/12/2026
+- Lokal can be installed with Homebrew: brew install bananastems/tap/lokal, then type lokal. If you have Lokal already, this adds the lokal command to it.
+- The guide on GitHub is new, with pictures of the app and help for when something goes wrong.
+- The brain in the sidebar is calm: a still picture with room around it, and a short bob now and then.
+- The worm scrolls short clips on a big phone beside him.
+- Methhead mode makes nothing up to meet the goal. What only you can give, such as an approval, stays open and is noted for you.
+- Shell scripts with text blocks (here-documents) no longer fail in a project's folder.
+- If this update stops with "did not finish", run the install line from GitHub once. Only copies from before 24/12/2026 19:30 need that.
+
 ## 1.3 - 24/12/2026
 - Lokal checks for a new version when it opens, shows what is new and asks before it updates.
 - Press V for the version history.

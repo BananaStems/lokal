@@ -1,8 +1,8 @@
 # Agent skills
 
-Lokal's own skills, separate from Claude's (~/.claude and ~/.agents are unreadable to it).
+The AI's skills in Lokal: short guides that it loads when a task calls for them. It cannot see skills made for other agents (`~/.claude`, `~/.agents`).
 All four modes load this folder through links: scripts/{kit,kit-tor,project,project-tor}/skills -> ../../skills.
-The agent cannot write here; add skills with Claude Code.
+The AI cannot write here, so add a skill yourself, from outside Lokal. A file you added stays when Lokal updates.
 
 The security skills (`offensive-*`) load only in projects with `pentest` in the name, such as `client-pentest`:
 listing them more than doubles the start of a session. opencode.jsonc hides them, scripts/agent.sh shows them.
