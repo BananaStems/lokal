@@ -21,7 +21,7 @@ const MODEL = "http://127.0.0.1:8080"
 const G = { bk: "#000000", dim: "#005f00", frame: "#008700", lo: "#00af5f", mid: "#00d75f", hi: "#87ff87", amber: "#ffaf00" }
 /** The double border of a box that has another one to its left. */
 const BESIDE = { topLeft: "╦", bottomLeft: "╩", topRight: "╗", bottomRight: "╝", horizontal: "═", vertical: "║", topT: "╦", bottomT: "╩", leftT: "╠", rightT: "╣", cross: "╬" }
-const WIDE = 50 // columns of the sidebar; OpenCode's own are 42
+const WIDE = 52 // columns of the sidebar; OpenCode's own are 42
 const NO_GOAL = "None yet. Tell the AI your goal and ask it to save it."
 /** The row of an MCP connector by its state: words and colour. A disabled one has none. */
 const CONNECTOR = { connected: ["● connected", G.hi], pending: ["○ connecting", G.hi], failed: ["○ error", G.amber], needs_auth: ["○ sign in", G.amber] }
@@ -151,7 +151,7 @@ export default Plugin.define({
           }} />
         </Panel>
         <Panel title="BRAIN" pad={0} chars={BESIDE} onClick={() => brain.ask(p.id)}>
-          <box width={BW} height={BH / 2} renderAfter={function (to) { paint(this, to, vat.px, BW) }} />
+          <box width={BW} height={BH / 2} marginLeft={1} marginRight={1} renderAfter={function (to) { paint(this, to, vat.px, BW) }} />
           <text alignSelf="center" wrapMode="none" fg={brain.swollen() ? G.amber : G.hi}>{brain.label()}</text>
         </Panel>
       </box>

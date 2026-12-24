@@ -17,10 +17,10 @@ const ART: [string, number][] = [["", 0],
 /** How far each of them drifts to either side, and up and down. */
 const DRIFT = [[0, 0], [2, 2], [2, 1], [1, 1], [1, 1], [1, 1], [0, 1], [0, 0], [0, 0]]
 const AW = 13, AH = 10 // each of them in the middle of a field of this size
-// h hose, l m d steel from light to dark, g glass, r where the light falls on it, w what is inside, 1 to 4 the lights on the base.
-const TANK = [..."......." + "hhdhhdhh" + "..lmmmmmmmmmd.." + ".gwwwwwwwwwwwg." + "gwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" +
+// The first row stays empty, so that the tank stands free. l m d steel from light to dark, g glass, r where the light falls on it, w what is inside, 1 to 4 the lights on the base.
+const TANK = [..."..............." + "..lmmmmmmmmmd.." + ".gwwwwwwwwwwwg." + "gwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" +
   "gwwwwwwwwwwwwwg" + "rwwwwwwwwwwwwwg" + "gwwwwwwwwwwwwwg" + "gwwwwwwwwwwwwwg" + ".gwwwwwwwwwwwg." + ".lm1m2mmm3m4md." + "lmmmmmmmmmmmmmd"]
-const PART: Record<string, number> = { ".": 0, h: 0x2f5f47, l: 0x7fbf9f, m: 0x3f6f57, d: 0x1f3f2f, g: 0x1f6f4f, r: 0x9fdfc7 }
+const PART: Record<string, number> = { ".": 0, l: 0x7fbf9f, m: 0x3f6f57, d: 0x1f3f2f, g: 0x1f6f4f, r: 0x9fdfc7 }
 
 const { sin, cos, floor, abs, min, max, PI } = Math
 const clamp = (n: number) => max(0, min(1, n)), ease = (n: number) => clamp(n) ** 2 * (3 - 2 * clamp(n))

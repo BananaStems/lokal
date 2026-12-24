@@ -36,7 +36,7 @@ class Counts(Model):
         self.server.asked = getattr(self.server, "asked", 0) + (self.path == "/health"); super().do_GET()
 
 
-def side(o): return [r[o.cols - 50:] for r in o.screen().split("\n")]
+def side(o): return [r[o.cols - 52:] for r in o.screen().split("\n")]
 
 
 def sidebar():
@@ -53,10 +53,12 @@ def sidebar():
     o.until(lambda s: "Open MCP servers" not in s); s = side(o)  # OpenCode's own pop-ups about them cover the top
     check("┌───" in s[1] and s[2].strip(" │") == "◄ Back to projects" and "└───" in s[3] and not "".join(s[4:6]).strip(), "Back to projects is at the top of the sidebar, with two empty rows below it")
     check(o.pens[2][96] == ((0, 0, 0), False, MID), "it is outlined, with no fill")
+    jar = [re.search(r"║ (▄{15}) ║", r) for r in s[7:14]]
+    check(all(jar) and {p[0] for p in o.pens[7][88 + jar[0].start(1):88 + jar[0].end(1)]} == {(0, 0, 0)}, "the brain's tank touches no edge of its box")
     check(re.findall(r"╔═ (\w+) ═", "\n".join(s)) == ["IDLE", "GOAL", "STATUS", "CONTEXT"] and "\n".join(s).count("╚═") == 4 and "═╦═ BRAIN ═" in s[6] and "═╩═" in s[15], "a goal of three lines and three connectors fit a 140x40 window")
     check("service." in s[19] and "client-site" not in "\n".join(s) and "═ CONTEXT ═" in s[35] and "═══╝" in s[38], "the context is flush with the bottom, with no project path above it")
-    own, end = o.pens[1][90][0], max([y for y, r in enumerate(s[:34]) if "═╝" in r], default=0)
-    bad = [y for y in range(1, 40) if [p[0] == own for p in o.pens[y][90:]] != ([True] * 2 + [False] * 45 + [True] * 3 if y <= end or 35 <= y <= 38 else [True] * 50)]
+    own, end = o.pens[1][88][0], max([y for y, r in enumerate(s[:34]) if "═╝" in r], default=0)
+    bad = [y for y in range(1, 40) if [p[0] == own for p in o.pens[y][88:]] != ([True] * 2 + [False] * 47 + [True] * 3 if y <= end or 35 <= y <= 38 else [True] * 52)]
     check(own and end and not bad, f"the panels are one black block at the top and one at the bottom, as wide, with no stripes {bad or ''}")
     o.click("○ error"); check(o.until("Search MCP servers", 3), "a click on a connector opens OpenCode's list"); o.close()
 
@@ -71,7 +73,7 @@ def low():
 def name():
     """The chat's name is in its tab only. Every drawing counts, as it may not flash up either."""
     above = set()  # what the sidebar had above the button, which starts one row higher until OpenCode draws its tabs
-    each = lambda s: above.add("".join(r[o.cols - 50:] for r in s.split("\n")[1:6]).split("◄ Back to projects")[0].strip(" ┌─┐│"))
+    each = lambda s: above.add("".join(r[o.cols - 52:] for r in s.split("\n")[1:6]).split("◄ Back to projects")[0].strip(" ┌─┐│"))
     tab = lambda name, n=1: lambda s: s.split("\n")[0].count(name) == n
     def after(what, *signs):
         there = all([o.until(w) for w in signs]) and "◄ Back to projects" in side(o)[2]
@@ -97,7 +99,7 @@ def worm():
         return "DOING" in seen and seen[-1] == "IDLE"  # it may think again after the command
     check(o.until(note, 15) and seen.index("THINKING") < seen.index("DOING"), f"the worm goes from thinking to doing to idle {seen}")
     check(o.until("Launch the site by February.") and "not the goal" not in o.screen(), "the goal comes from the project's brain, that section only")
-    art = [pen[1] for r, p in zip(o.cells, o.pens) for ch, pen in zip(r[92:], p[92:]) if ch == "▄"]
+    art = [pen[1] for r, p in zip(o.cells, o.pens) for ch, pen in zip(r[90:], p[90:]) if ch == "▄"]
     check(len(art) > 10 and all(art), "the worm's half blocks are underlined, so no thin lines show through")
     check(re.search(r"Tor +ON", o.screen()) and re.search(r"Performance +ON", o.screen()), "Tor and performance show as on")
     check(re.search(r"Memory +\d+ of \d+ GB", o.screen()) and "48 tok/s" in o.screen(), "memory and model speed show")
