@@ -7,7 +7,11 @@ Newest first. The top version is the one people are offered when they open Lokal
 - Press V for the version history.
 - New browser for the AI: Obscura replaces Chrome. It reports nothing to its maker, blocks known trackers, and opens some sites that turned Chrome away. Updating downloads about 71 MB. Your own Chrome is not touched.
 - Leaving a project brings you back to Lokal, so you can open another one.
-- The sidebar shows the project's goal, its status and how full the chat is.
+- The sidebar is wider and shows the project's goal, its status and how full the chat is.
+- Methhead mode: the AI works on the project's goal until it is met and asks you nothing. Click Methhead in the sidebar, or type /methhead.
+- A brain floats in a tank in the sidebar and grows with the project's notes. Click it and the AI sorts them and drops repeats.
+- The worm in the sidebar has more room and a life of his own: books, a treadmill, weights, a computer, naps and his phone.
+- The sidebar's STATUS lists the AI's connectors, such as its browser.
 - Turn Tor and ngrok on or off inside a chat: click them in the sidebar, or type /tor or /ngrok. The same chat opens again in the new mode.
 - Everything the AI started in a project, such as a test server, now stops when you leave it or close the window.
 - Press B to back up your projects and their notes to another drive.

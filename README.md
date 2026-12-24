@@ -35,6 +35,21 @@ In Tor mode the tunnel goes through Tor, so ngrok does not see your IP address. 
 
 Make a separate token for Lokal at dashboard.ngrok.com. The AI can read it, so a bad web page could trick it into giving it away. If that happens, delete that token there. ngrok itself is not part of the installer: `brew install ngrok`.
 
+## Methhead mode
+
+Click Methhead in the sidebar, or type `/methhead`. Lokal shows the project's goal, you can change it, and Enter starts. The AI then works on it until it is met and asks you nothing. When something does not work it writes that down as a dead end and looks for another way.
+
+- It ends when the goal is met, when you click the switch again, or when you press esc.
+- It keeps to the project's rules. What only you can do goes under Next in the project's notes, and it carries on with the rest.
+- It takes every decision by itself, so read what it decided when you are back. The decisions are in the project's notes too.
+- Your Mac stays awake meanwhile, though its screen may turn off. Leave a laptop open and plugged in.
+
+## The project's brain
+
+The AI keeps notes in each project's `brain` folder, and they grow with every task. In the sidebar a brain floats in a tank. It grows with the notes, and at 40,000 characters it is swollen; the line below it shows how many there are. Click it at any time and the AI sorts the notes into one file per topic and drops repeats. In methhead mode this happens by itself.
+
+The notes as they were are saved first, in the history of the `brain` folder. If something is missing afterwards, ask the AI to bring it back from there.
+
 ## Switches inside a chat
 
 Click Tor or ngrok in the sidebar, or type `/tor` or `/ngrok`. The chat closes and opens again in the new mode, with anything you had half typed. That takes a few seconds, or up to about 30 if Tor has to start.

@@ -2,10 +2,14 @@
 // Lokal's part of the OpenCode screen: the way back to the launcher, the Tor and ngrok switches, and the sidebar's worm, goal, context and status.
 // Runs inside the agent's sandbox. Run tests/opencode-panels.test.py after an OpenCode update.
 import { Plugin } from "@opencode/plugin/tui"
+import { RGBA, TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { readFileSync, writeFileSync } from "node:fs"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import { frame } from "./worm"
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createBrain } from "./brain"
+import { createMethhead } from "./methhead"
+import { BH, BW, createTank } from "./tank"
+import { createWorm, H, W } from "./worm"
 
 // Set by agent.sh. Do not ask port 9050 instead: Tor answers there in open mode too.
 const on = { Tor: !!process.env.ALL_PROXY, ngrok: !!process.env.NGROK_AUTHTOKEN }, perf = process.env.AGENT_PERF === "1"
@@ -14,8 +18,19 @@ const REQUEST = process.env.LOKAL_SWITCH, to = (name) => (on[name] ? "off" : "on
 const MODEL = "http://127.0.0.1:8080"
 // The launcher's colours (scripts/dash/ui.py). The panels paint their own black, so a light theme reads the same.
 const G = { bk: "#000000", dim: "#005f00", frame: "#008700", lo: "#00af5f", mid: "#00d75f", hi: "#87ff87", amber: "#ffaf00" }
-const PIXEL = { " ": G.bk, k: G.bk, d: G.frame, m: G.mid, l: G.hi }
+/** The double border of a box that has another one to its left. */
+const BESIDE = { topLeft: "╦", bottomLeft: "╩", topRight: "╗", bottomRight: "╝", horizontal: "═", vertical: "║", topT: "╦", bottomT: "╩", leftT: "╠", rightT: "╣", cross: "╬" }
+const WIDE = 50 // columns of the sidebar; OpenCode's own are 42
 const NO_GOAL = "None yet. Tell the AI your goal and ask it to save it."
+/** The row of an MCP connector by its state: words and colour. A disabled one has none. */
+const CONNECTOR = { connected: ["● connected", G.hi], pending: ["○ connecting", G.hi], failed: ["○ error", G.amber], needs_auth: ["○ sign in", G.amber] }
+
+const inks = new Map()
+/** 0xRRGGBB as the drawing engine wants it, each colour made once. */
+const ink = (n) => {
+  if (inks.size > 5000) inks.clear() // the light in the tank makes ever new ones
+  return inks.get(n) ?? inks.set(n, RGBA.fromInts(n >> 16, (n >> 8) & 255, n & 255)).get(n)
+}
 
 const sh = (...cmd) => new Response(Bun.spawn(cmd, { stderr: "ignore" }).stdout).text()
 const get = (path) => fetch(MODEL + path, { signal: AbortSignal.timeout(2500) }).then((r) => r.text())
@@ -45,7 +60,9 @@ export default Plugin.define({
   id: "lokal.status",
   setup(ctx) {
     const [mem, setMem] = createSignal(), [up, setUp] = createSignal(), [tps, setTps] = createSignal(0), [goal, setGoal] = createSignal("")
+    const worm = createWorm(), tank = createTank(), brain = createBrain(ctx), methhead = createMethhead(ctx, { goal, up, brain })
     const poll = () => {
+      brain.poll().catch(() => {})
       memory().then(setMem).catch(() => {})
       readGoal().then(setGoal).catch(() => {})
       // /health answers at once even while the model reads a long chat; /metrics may not, so it only gives the speed.
@@ -84,13 +101,15 @@ export default Plugin.define({
         return setAsked(what)
       }
       if (what !== "projects") {
-        const at = ctx.ui.router.current()
-        try { writeFileSync(REQUEST, `${what.toLowerCase()} ${to(what)} ${at.type === "session" ? at.sessionID : "new"}`) }
+        try { writeFileSync(REQUEST, `${what.toLowerCase()} ${to(what)} ${here() ?? "new"}`) }
         catch (e) { return ctx.ui.toast.show({ variant: "error", title: `${what} was not switched`, message: String(e?.message ?? e) }) }
         ctx.keymap.dispatch("prompt.stash") // a half-typed message; does nothing when the box is empty
       }
       ctx.keymap.dispatch("app.exit")
     }
+
+    /** The chat on the screen; none on the start screen. */
+    const here = () => { const at = ctx.ui.router.current(); return at.type === "session" ? at.sessionID : undefined }
 
     const mode = (id) => {
       if (ctx.data.session.status(id) !== "running") return "idle"
@@ -98,33 +117,42 @@ export default Plugin.define({
       return part && part.type !== "reasoning" ? "doing" : "thinking" // a tool or the answer; else reading and reasoning
     }
 
-    /** Two pixel rows as one line of underlined lower half blocks (as pixels() in ui.py), equal neighbours joined. */
-    const cells = (hi, lo) => [...hi].reduce((out, c, i) => {
-      const last = out.at(-1), bg = PIXEL[c], fg = PIXEL[lo[i]]
-      if (c === "z") out.push({ bg: G.bk, fg: G.lo, text: "z" })
-      else if (last && last.text !== "z" && last.bg === bg && last.fg === fg) last.text += "▄"
-      else out.push({ bg, fg, text: "▄", underline: true })
-      return out
-    }, [])
-
-    const Panel = (p) => <box border borderStyle="double" borderColor={G.frame} title={` ${p.title} `} titleColor={G.hi} paddingLeft={p.pad ?? 1}
+    const Panel = (p) => <box border={p.border ?? true} borderStyle="double" customBorderChars={p.chars} borderColor={G.frame} title={` ${p.title} `} titleColor={G.hi} paddingLeft={p.pad ?? 1}
       bottomTitle={p.more} bottomTitleAlignment="right" onMouseUp={p.onClick}>{p.children}</box>
-    const Row = (p) => <box flexDirection="row"><text width={13} fg={G.lo}>{p.name}</text><text wrapMode="none" fg={p.fg ?? G.hi}>{p.value}</text></box>
+    const Row = (p) => <box flexDirection="row" onMouseUp={p.onClick}><text width={17} fg={G.lo}>{p.name}</text><text wrapMode="none" fg={p.fg ?? G.hi}>{p.value}</text></box>
     const Switch = (p) => <Row name={p.name} value={p.on ? "ON" : "OFF"} fg={p.on ? G.hi : G.lo} />
-    /** A switch with its button. The warning is as long as the panel is wide: 13 + 4 + 17. */
-    const Turn = (p) => <box flexDirection="row"><box width={17}><Switch name={p.name} on={on[p.name]} /></box>
+    /** A switch with its button. Its name, ON or OFF, the button or the warning: 17 + 4 + 17 columns. */
+    const Turn = (p) => <box flexDirection="row"><box width={21}><Switch name={p.name} on={on[p.name]} /></box>
       <Show when={REQUEST}><text wrapMode="none" fg={asked() === p.name ? G.amber : G.mid} onMouseUp={() => leave(p.name)}>{asked() === p.name ? "[stop the reply?]" : `[turn ${to(p.name)}]`}</text></Show></box>
 
+    /** The worm and, in the box next to his, the brain in its tank. The two boxes share a border. */
     const Worm = (p) => {
-      const [t, setT] = createSignal(0)
-      let next
-      const step = () => { setT((n) => n + 1); next = setTimeout(step, mode(p.id) === "idle" ? 700 : 130) }
-      next = setTimeout(step, 130)
+      let box, next, him, vat, then = performance.now()
+      const step = () => {
+        const now = performance.now(), ms = now - then, is = mode(p.id), wired = methhead.on(p.id)
+        him = worm.step(ms, is, wired, brain.swollen()); then = now
+        vat = tank(ms, brain.share(), brain.washing(), is === "idle" ? 0.4 : wired ? 9 : 5, him.tap)
+        box?.requestRender(); next = setTimeout(step, Math.min(him.wait, vat.wait))
+      }
+      step()
       onCleanup(() => clearTimeout(next)) // so it costs nothing while the sidebar is hidden
-      const lines = () => { const f = frame(mode(p.id), t()); return [0, 2, 4].map((y) => cells(f[y], f[y + 1])) }
-      return <Panel title={mode(p.id).toUpperCase()} pad={0}>
-        <For each={lines()}>{(l) => <text wrapMode="none"><For each={l}>{(c) => <span style={c}>{c.text}</span>}</For></text>}</For>
-      </Panel>
+      /** Two pixel rows as one line of underlined lower half blocks, as pixels() in ui.py. */
+      const paint = (at, to, px, wide) => px.forEach((c, i) => {
+        const x = i % wide, y = Math.floor(i / wide)
+        if (y % 2 === 0) to.setCell(at.screenX + x, at.screenY + y / 2, "▄", ink(px[i + wide]), ink(c), TextAttributes.UNDERLINE)
+      })
+      return <box ref={box} flexDirection="row">
+        <Panel title={methhead.on(p.id) ? "METHHEAD" : mode(p.id).toUpperCase()} more={methhead.on(p.id) ? ` ${mode(p.id).toUpperCase()} ` : undefined} pad={0} border={["top", "left", "bottom"]}>
+          <box width={W} height={H / 2} renderAfter={function (to) {
+            paint(this, to, him.px, W)
+            for (const c of him.text) to.setCell(this.screenX + c.x, this.screenY + c.y, c.ch, ink(c.fg), ink(him.px[2 * c.y * W + c.x]), 0)
+          }} />
+        </Panel>
+        <Panel title="BRAIN" pad={0} chars={BESIDE} onClick={() => brain.ask(p.id)}>
+          <box width={BW} height={BH / 2} renderAfter={function (to) { paint(this, to, vat.px, BW) }} />
+          <text alignSelf="center" wrapMode="none" fg={brain.swollen() ? G.amber : G.hi}>{brain.label()}</text>
+        </Panel>
+      </box>
     }
 
     /** The chat's size, counted as OpenCode does: its last reply since the latest summary, and none that was undone. */
@@ -163,29 +191,56 @@ export default Plugin.define({
       ctx.ui.dialog.set({ size: "large", centered: true })
     }).catch((e) => ctx.ui.toast.show({ variant: "error", title: "The summary did not load", message: String(e?.message ?? e) }))
 
-    ctx.ui.slot({ append: "sidebar.content", render: (at) => <box backgroundColor={G.bk}>
-      <box backgroundColor={asked() === "projects" ? G.amber : G.mid} onMouseUp={() => leave("projects")}><text wrapMode="none" fg={G.bk}><b>{asked() === "projects" ? " ◄ STOP THE REPLY? PRESS AGAIN" : " ◄ PROJECTS"}</b></text></box>
+    /** The chat's connectors, as OpenCode's own block found them; none until the list is loaded. */
+    const connectors = (id) => (ctx.data.location.mcp.server.list(ctx.data.session.get(id)?.location) ?? []).filter((c) => CONNECTOR[c.status.status])
+
+    /** OpenCode has no setting for these, so its own boxes are changed from here, before the first drawing: the chat's name above
+     *  the panels is hidden, they start at the very top, and the sidebar is WIDE. The name is known by its only part, a text that can
+     *  be renamed; an OpenCode that is built differently stays as it is. */
+    const fit = (panels) => onMount(() => {
+      try {
+        let scroll = panels
+        while (!("scrollTop" in scroll)) scroll = scroll.parent
+        const bar = scroll.parent, around = bar.parent, [name] = bar.getChildren(), [text, more] = name.getChildren()
+        if (!("rename" in text) || more) return
+        name.visible = false
+        bar.paddingTop = 0
+        bar.minWidth = around.minWidth = WIDE // OpenCode sets the width again and again, but never the least width
+        onCleanup(() => { if (!around.isDestroyed) around.minWidth = 0 }) // its terminal opens in the same place
+      } catch {}
+    })
+
+    ctx.ui.slot({ prepend: "sidebar.content", render: (at) => <box ref={fit} backgroundColor={G.bk}>
+      <box border borderColor={asked() === "projects" ? G.amber : G.frame} paddingLeft={1} marginBottom={2} onMouseUp={() => leave("projects")}>
+        <text wrapMode="none" fg={asked() === "projects" ? G.amber : G.mid}>{asked() === "projects" ? "◄ Stop the reply? Press again" : "◄ Back to projects"}</text></box>
       <Worm id={at.sessionID} />
       <Panel title="GOAL" more=" ► SUMMARY " onClick={() => openSummary(at.sessionID)}><text wrapMode="word" fg={goal() ? G.hi : G.lo}>{short(goal()) || NO_GOAL}</text></Panel>
-      <Context id={at.sessionID} />
       <Panel title="STATUS">
         <Turn name="Tor" />
         <Turn name="ngrok" />
+        <box flexDirection="row"><box width={21}><Switch name="Methhead" on={methhead.on(at.sessionID)} /></box>
+          <text wrapMode="none" fg={G.mid} onMouseUp={() => methhead.toggle(at.sessionID)}>{methhead.on(at.sessionID) ? "[turn off]" : "[turn on]"}</text></box>
         <Switch name="Performance" on={perf} />
         <Row name="Memory" value={mem() ? `${mem()[0]} of ${mem()[1]} GB` : "-"} />
         <Row name="AI model" value={up() === undefined ? "○ checking" : !up() ? "○ not answering" : tps() ? `● ${tps()} tok/s` : "● ready"} fg={up() === false ? G.amber : G.hi} />
+        <For each={connectors(at.sessionID)}>{(c) => <Row name={c.name.length > 16 ? c.name.slice(0, 15) + "…" : c.name}
+          value={CONNECTOR[c.status.status][0]} fg={CONNECTOR[c.status.status][1]} onClick={() => ctx.keymap.dispatch("mcp.list")} />}</For>
       </Panel>
     </box> })
+    // OpenCode's footer does not scroll, so this stays at the bottom. The margin: as wide as the panels above.
+    ctx.ui.slot({ append: "sidebar.footer", render: (at) => <box marginRight={1} backgroundColor={G.bk}><Context id={at.sessionID} /></box> })
 
     // Under the message box, at every window size, in OpenCode's own colours.
     ctx.ui.slot({ append: "prompt.footer.status", render: () => <box flexDirection="row" gap={2} flexShrink={0}>
       <text wrapMode="none" fg={asked() ? ctx.theme.text.feedback.warning.base : ctx.theme.text.base} onMouseUp={() => leave("projects")}>{!asked() ? "◄ projects" : `◄ stop the reply? again ${asked() === "projects" ? "to leave" : `for ${asked()}`}`}</text>
-      <Show when={mem() && !asked()}><text wrapMode="none" fg={ctx.theme.text.muted}>{`${on.Tor ? "Tor  " : ""}${perf ? "Perf  " : ""}${mem()[0]}/${mem()[1]} GB`}</text></Show>
+      <Show when={mem() && !asked()}><text wrapMode="none" fg={ctx.theme.text.muted}>{`${here() && methhead.on(here()) ? "Methhead  " : ""}${on.Tor ? "Tor  " : ""}${perf ? "Perf  " : ""}${mem()[0]}/${mem()[1]} GB`}</text></Show>
     </box> })
 
     ctx.ui.slot({ append: "app", render: () => {
       ctx.keymap.layer(() => ({ mode: "global", commands: [{ id: "lokal.projects", title: "Switch project", description: "Close this project and pick another",
         group: "Lokal", palette: true, bind: "<leader>p", slash: { name: "projects" }, run: () => leave("projects") },
+        { id: "lokal.methhead", title: `Turn methhead mode ${methhead.on(here()) ? "off" : "on"}`, description: "Work on the goal until it is met, with no questions",
+          group: "Lokal", palette: true, slash: { name: "methhead" }, run: () => methhead.toggle(here()) },
         // For windows without the sidebar.
         ...(REQUEST ? Object.keys(on) : []).map((name) => ({ id: `lokal.${name.toLowerCase()}`, title: `Turn ${name} ${to(name)}`, description: `Reopen the chat with ${name} ${to(name)}`,
           group: "Lokal", palette: true, slash: { name: name.toLowerCase() }, run: () => leave(name) }))] }))
