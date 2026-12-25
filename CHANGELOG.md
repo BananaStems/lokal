@@ -2,6 +2,21 @@
 
 Newest first. The top version is the one people are offered when they open Lokal.
 
+## 1.5 - 26/12/2026
+- ngrok is gone, and its saved token is deleted from this Mac. Delete the token at dashboard.ngrok.com too: only that cancels it.
+- The AI can no longer change the Mac's network settings, VPN or Wi-Fi. A proxy it had set could cut the whole Mac off.
+- Lokal looks for a proxy left on that points at this Mac, and offers to turn it off.
+- Press S to open a project once without the sandbox. Afterwards Lokal checks its own files.
+- Tor mode: each opening of a chat has its own route, command-line downloads go through the tracker filter, and macOS's web windows and background downloads can no longer go past Tor.
+- The AI in a normal chat can no longer read or change the project's Tor chats, and the other way round.
+- The AI can search its notes and everything said in the project's chats, also before a summary.
+- The project's goal goes to every chat word for word, also after a summary. Methhead mode keeps to the goal you confirm.
+- The main note, INDEX.md, stays short by itself: its oldest lines move word for word into other notes.
+- The clean-up of the brain and its 40K limit are gone.
+- A chat is summed up at 200,000 tokens, or earlier on a Mac with less memory.
+- With a newer llama.cpp than Homebrew has today, long chats are saved to disk and reopen without the wait. Copies from Tor sessions are deleted.
+- Lokal also works with OpenCode 2.6.7.
+
 ## 1.4 - 24/12/2026
 - Lokal can be installed with Homebrew: brew install bananastems/tap/lokal, then type lokal. If you have Lokal already, this adds the lokal command to it.
 - The guide on GitHub is new, with pictures of the app and help for when something goes wrong.

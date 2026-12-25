@@ -2,6 +2,7 @@
 # Tor control helper. Usage:
 #   tor-check status        exit 0 if Tor is bootstrapped 100%, else 1 (message names the percentage)
 #   tor-check exit          print the current exit relay's IPv4, exit 1 if Tor is unreachable or has no built circuit
+#                           with LOKAL_ROUTE set (a session): that route's exit only, exit 1 if it has none yet or more than one
 #   tor-check newnym        request a new circuit (new exit), exit 0 on success
 #   tor-check --print-torrc print the torrc lines Tor mode needs
 # Talks to the control port (127.0.0.1:9051, cookie auth). Tests set TOR_CTL_STUB to canned output.
@@ -37,11 +38,22 @@ case "${1:-}" in
   exit)
     unreach() { echo "Tor control port unreachable on 127.0.0.1:$PORT" >&2; exit 1; }
     reply=$(tor_ctl "GETINFO circuit-status") || unreach
-    # Last hop of the first built general or conflux-linked circuit (Tor 0.4.8+ streams ride conflux sets; unlinked ones are spares); the first circuit can share a line with the "250+circuit-status=" prefix.
-    fp=$(printf '%s' "$reply" | tr -d '\r' | sed 's/^250[-+]circuit-status=//' | awk '$2=="BUILT" && /PURPOSE=(GENERAL|CONFLUX_LINKED)/ {
-      n=split($3,h,","); fp=h[n]; sub(/^\$/,"",fp); sub(/[~=].*/,"",fp); print fp; exit }')
-    [ -n "$fp" ] || { echo "no built Tor circuit yet" >&2; exit 1; }
+    # Last hop of a built general or conflux-linked circuit (Tor 0.4.8+ streams ride conflux sets; unlinked ones are spares); the first circuit can share a line with the "250+circuit-status=" prefix.
+    # With a route, only circuits under its whole quoted SOCKS name count, and two different exits give none: which one a website sees is not known.
+    fp=$(printf '%s' "$reply" | tr -d '\r' | sed 's/^250[-+]circuit-status=//' | awk '
+      # shortcut: after a change of circuit an old exit can stand alone here until the next connection
+      BEGIN { if (ENVIRON["LOKAL_ROUTE"] != "") want = "SOCKS_USERNAME=\"" ENVIRON["LOKAL_ROUTE"] "\"" }
+      $2=="BUILT" && /PURPOSE=(GENERAL|CONFLUX_LINKED)/ {
+        if (want != "") { ours = 0; for (i = 4; i <= NF; i++) if ($i == want) ours = 1; if (!ours) next }
+        n=split($3,h,","); e=h[n]; sub(/^\$/,"",e); sub(/[~=].*/,"",e)
+        if (want == "") { print e; exit }
+        if (fp != "" && fp != e) { fp = "?"; exit }
+        fp = e }
+      END { if (fp != "") print fp }')
+    [ "$fp" != "?" ] || { echo "this session has more than one Tor address" >&2; exit 1; }
+    [ -n "$fp" ] || { [ -n "${LOKAL_ROUTE:-}" ] && echo "no connection through Tor yet" >&2 || echo "no built Tor circuit yet" >&2; exit 1; }
     reply=$(tor_ctl "GETINFO ns/id/$fp") || unreach
+    # shortcut: this is the relay's published address, an exit may send from another
     ip=$(printf '%s' "$reply" | tr -d '\r' | awk '$1=="r" {print $7; exit}')
     [ -n "$ip" ] || { echo "no relay entry for exit $fp" >&2; exit 1; }
     printf '%s\n' "$ip" ;;

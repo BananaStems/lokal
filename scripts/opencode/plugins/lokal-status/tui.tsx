@@ -1,19 +1,20 @@
 /** @jsxImportSource @opentui/solid */
-// Lokal's part of the OpenCode screen: the way back to the launcher, the Tor and ngrok switches, and the sidebar's worm, goal, context and status.
+// Lokal's part of the OpenCode screen: the way back to the launcher, the Tor switch, and the sidebar's worm, goal, context and status.
 // Runs inside the agent's sandbox. Run tests/opencode-panels.test.py after an OpenCode update.
 import { Plugin } from "@opencode/plugin/tui"
 import { RGBA, TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { readFileSync, writeFileSync } from "node:fs"
 import { totalmem } from "node:os"
-import { createMemo, createRoot, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createRoot, createSignal, For, on as when, onCleanup, onMount, Show } from "solid-js"
 import { createBrain } from "./brain"
-import { createMethhead } from "./methhead"
+import { goalOf, instruction } from "./goal"
+import { createMethhead, UNSANDBOXED } from "./methhead"
 import { BH, BW, createTank } from "./tank"
 import { createWorm, H, W } from "./worm"
 
 // Set by agent.sh. Not by ALL_PROXY, which a user's own shell can set, nor by port 9050, where Tor answers in open mode too.
-const on = { Tor: !!process.env.LOKAL_START?.startsWith("project-tor"), ngrok: !!process.env.NGROK_AUTHTOKEN }, perf = process.env.AGENT_PERF === "1"
+const on = { Tor: !!process.env.LOKAL_START?.startsWith("project-tor") }, perf = process.env.AGENT_PERF === "1"
 // Where a switch is asked for; the launcher reads it once OpenCode has closed. Unset in a window too small for the launcher: no switches.
 const REQUEST = process.env.LOKAL_SWITCH, to = (name) => (on[name] ? "off" : "on")
 const MODEL = "http://127.0.0.1:8080"
@@ -40,13 +41,6 @@ async function memory() {
   return [used, totalmem()].map((b) => Math.round(b / 2 ** 30))
 }
 
-/** Text under "## Goal" in the project's brain. */
-async function readGoal() {
-  const md = await Bun.file(process.cwd() + "/brain/INDEX.md").text().catch(() => "")
-  const part = `\n${md}`.split("\n## Goal")[1]?.split("\n## ")[0] ?? ""
-  return part.split("\n").map((l) => l.replace(/^\s*- |\p{Cc}/gu, "").trim()).filter(Boolean).join("\n")
-}
-
 /** The first sentence, at most 100 characters: the sidebar's goal. The pop-up shows all of it. After a short word a dot ends none: "1.", "Dr.". */
 function short(text) {
   const line = text.split("\n")[0], s = line.match(/^.*?\p{L}{4}[.!?](?=\s|$)/u)?.[0] ?? line
@@ -57,12 +51,15 @@ export default Plugin.define({
   id: "lokal.status",
   // OpenCode runs this outside of Solid, so only a root of its own gets cleaned up: by what this returns, when the plugin is turned off or loaded again.
   setup: (ctx) => createRoot((dispose) => {
-    const [mem, setMem] = createSignal(), [up, setUp] = createSignal(), [tps, setTps] = createSignal(0), [goal, setGoal] = createSignal("")
-    const worm = createWorm(), tank = createTank(), brain = createBrain(ctx), methhead = createMethhead(ctx, { goal, up, brain })
+    const [mem, setMem] = createSignal(), [up, setUp] = createSignal(), [tps, setTps] = createSignal(0), [noted, setNoted] = createSignal() // noted: the goal in the notes, undefined until they were read
+    const worm = createWorm(), tank = createTank(), brain = createBrain(), methhead = createMethhead(ctx, { goal: noted, up })
+    /** The goal that counts: in methhead mode the one that the user confirmed. */
+    const goal = () => methhead.goal() ?? noted() ?? ""
     const poll = () => {
       brain.poll().catch(() => {})
       memory().then(setMem).catch(() => {})
-      readGoal().then(setGoal).catch(() => {})
+      // Later on, a file that is empty or gone is one that is being written. give() again: OpenCode may not have answered the last time.
+      Bun.file("brain/INDEX.md").text().catch(() => "").then((md) => { if (md || noted() === undefined) setNoted(goalOf(md)); give() }).catch(() => {})
       // /health answers at once even while the model reads a long chat; /metrics may not, so it only gives the speed.
       get("/health").then((t) => setUp(t.includes('"ok"')), () => setUp(false))
       get("/metrics").then((t) => setTps(Math.round(Number(t.match(/^llamacpp:predicted_tokens_seconds\s+(\S+)/m)?.[1] ?? 0)))).catch(() => {})
@@ -71,10 +68,11 @@ export default Plugin.define({
     const timer = setInterval(poll, 3000)
     onCleanup(() => clearInterval(timer))
 
+    const stash = () => { try { return readFileSync(`${process.env.XDG_STATE_HOME}/opencode/prompt-stash.jsonl`, "utf8") } catch { return "" } }
     /** A half-typed message, which leave() put into OpenCode's own stash, goes back into the message box. */
     const unstash = () => {
       try {
-        const last = JSON.parse(readFileSync(`${process.env.XDG_STATE_HOME}/opencode/prompt-stash.jsonl`, "utf8").trim().split("\n").at(-1))
+        const last = JSON.parse(stash().trim().split("\n").at(-1))
         // shortcut: fresh means ours, an older one was stashed by hand; if that goes wrong, pass the launcher a mark. The wait: the box must be drawn.
         if (Date.now() - last.timestamp < 600_000) setTimeout(() => ctx.keymap.dispatch("prompt.stash.pop"), 500)
       } catch {} // nothing stashed
@@ -91,9 +89,10 @@ export default Plugin.define({
 
     // The buttons themselves carry the warning: OpenCode's pop-up message would cover the sidebar's.
     const [asked, setAsked] = createSignal("")
-    let forget
-    /** what: "projects", or the switch to turn ("Tor", "ngrok"). A warning counts for what was pressed only. */
+    let forget, closing
+    /** what: "projects", or the switch to turn ("Tor"). A warning counts for what was pressed only. */
     const leave = (what) => {
+      if (closing) return
       if (ctx.data.session.active().length && asked() !== what) {
         clearTimeout(forget)
         forget = setTimeout(() => setAsked(""), 5000)
@@ -103,13 +102,35 @@ export default Plugin.define({
         try { writeFileSync(REQUEST, `${what.toLowerCase()} ${to(what)} ${here() ?? "new"}`) }
         catch (e) { return ctx.ui.toast.show({ variant: "error", title: `${what} was not switched`, message: String(e?.message ?? e) }) }
       }
+      closing = true
+      const before = stash(), end = Date.now() + 500
       ctx.keymap.dispatch("prompt.stash") // a half-typed message; does nothing when the box is empty
-      ctx.renderer.setTerminalTitle("") // this and the next line are OpenCode's app.exit, which a question of the AI or a permission prompt would catch
-      ctx.renderer.destroy()
+      // OpenCode may write the stash a moment later: close a tick after the file has changed (its lock is let go by then), or at the limit.
+      const wait = (saved) => setTimeout(() => {
+        if (!saved && Date.now() < end) return wait(stash() !== before)
+        ctx.renderer.setTerminalTitle("") // this and the next line are OpenCode's app.exit, which a question of the AI or a permission prompt would catch
+        ctx.renderer.destroy()
+      }, 50)
+      wait()
     }
 
     /** The chat on the screen; none on the start screen. */
     const here = () => { const at = ctx.ui.router.current(); return at.type === "session" ? at.sessionID : undefined }
+
+    const given = new Map() // per chat: the goal that it last got in this run
+    /** Gives the goal to the chat on the screen, as an instruction that OpenCode repeats after a summary. Not before its first reply: every
+     *  project shares the saved start (scripts/session-start). Only a new text, as each one is more for the model to read. */
+    const give = () => {
+      const id = here() && ctx.data.session.root(here()), text = goal(), entry = ctx.client.session.instructions.entry
+      if (!id || noted() === undefined || given.get(id) === text || !ctx.data.session.message.list(id)?.some((m) => m.type === "assistant")) return
+      given.set(id, text)
+      const at = { sessionID: id, key: "lokal.goal" }
+      ;(text ? entry.put({ ...at, value: instruction(text) }) : entry.remove(at)).catch(() => given.delete(id))
+    }
+    createEffect(give)
+    createEffect(when(noted, (now, was) => { // in methhead mode the chat says it
+      if (was !== undefined && methhead.goal() === undefined) ctx.ui.toast.show({ title: "The project's goal has changed", message: short(now) || NO_GOAL, variant: "info" })
+    }))
 
     const mode = (id) => {
       if (ctx.data.session.status(id) !== "running") return "idle"
@@ -132,8 +153,8 @@ export default Plugin.define({
       let box, next, him, vat, then = performance.now()
       const step = () => {
         const now = performance.now(), ms = now - then, is = mode(p.id), wired = methhead.on(p.id)
-        him = worm.step(ms, is, wired, brain.swollen()); then = now
-        vat = tank(ms, brain.share(), brain.washing(), him.tap)
+        him = worm.step(ms, is, wired); then = now
+        vat = tank(ms, brain.share(), him.tap)
         box?.requestRender(); next = setTimeout(step, Math.min(him.wait, vat.wait))
       }
       step()
@@ -150,19 +171,22 @@ export default Plugin.define({
             for (const c of him.text) to.setCell(this.screenX + c.x, this.screenY + c.y, c.ch, ink(c.fg), ink(him.px[2 * c.y * W + c.x]), 0)
           }} />
         </Panel>
-        <Panel title="BRAIN" pad={0} chars={BESIDE} onClick={() => brain.ask(p.id)}>
+        <Panel title="BRAIN" pad={0} chars={BESIDE}>
           <box width={BW} height={BH / 2} marginLeft={1} marginRight={1} renderAfter={function (to) { paint(this, to, vat.px, BW) }} />
-          <text alignSelf="center" wrapMode="none" fg={brain.swollen() ? G.amber : G.hi}>{brain.label()}</text>
+          <text alignSelf="center" wrapMode="none" fg={G.hi}>{brain.label()}</text>
         </Panel>
       </box>
     }
 
-    /** The chat's size, counted as OpenCode does: its last reply since the latest summary, and none that was undone. */
+    /** The chat's size, counted as OpenCode does: its last reply since the latest summary, and none that was undone. max: where it is
+     *  summarised, the context less the buffer of opencode.jsonc, or of scripts/agent.sh for a smaller context. */
     const used = (id) => {
       const chat = ctx.data.session.get(id), all = ctx.data.session.message.list(id), undone = chat?.revert ? all.findIndex((m) => m.id === chat.revert.messageID) : -1
       const now = undone < 0 ? all : all.slice(0, undone), m = now.findLast((m) => (m.type === "assistant" && m.tokens) || (m.type === "compaction" && m.status === "completed"))
-      const max = ctx.data.location.model.list(chat?.location)?.find((x) => x.providerID === m?.model?.providerID && x.id === m.model.id)?.limit.context
-      if (m?.type !== "assistant" || !max) return
+      const size = ctx.data.location.model.list(chat?.location)?.find((x) => x.providerID === m?.model?.providerID && x.id === m.model.id)?.limit.context
+      if (m?.type !== "assistant" || !size) return
+      // shortcut: a CTX of 26,000 or less, set by hand, shows a max below zero; the installer saves 65,536 or more.
+      const max = size - (size < 262144 ? 26000 : 62144)
       const t = m.tokens, n = t.input + t.output + t.reasoning + t.cache.read + t.cache.write
       if (n > 0) return { n, max, percent: Math.round((n / max) * 100) }
     }
@@ -178,7 +202,7 @@ export default Plugin.define({
     const Summary = (p) => {
       const size = useTerminalDimensions(), c = ctx.theme.text
       const when = p.last ? `, ${new Date(p.last.time.created).toLocaleString("en-AU", { dateStyle: "short", timeStyle: "short" })}` : ""
-      const lines = () => `${goal() || NO_GOAL}\n\n# Latest summary of this chat${when}\n\n${p.last?.summary.trim() ?? "None yet. One is written when the context is nearly full, or with /compact."}`.split("\n")
+      const lines = () => `${goal() || NO_GOAL}\n\n# Latest summary of this chat${when}\n\n${p.last?.summary.trim() ?? "None yet. One is written when the chat reaches its limit, or with /compact."}`.split("\n")
       return <box paddingLeft={3} paddingRight={3} paddingBottom={1} gap={1}>
         <box flexDirection="row" justifyContent="space-between"><text fg={c.base}><b>Goal and summary</b></text><text fg={c.muted}>{"↑↓ scroll   esc close"}</text></box>
         <scrollbox focused maxHeight={Math.max(8, Math.floor(size().height * 0.6))} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
@@ -218,8 +242,8 @@ export default Plugin.define({
       <Worm id={at.sessionID} />
       <Panel title="GOAL" more=" ► SUMMARY " onClick={() => openSummary(at.sessionID)}><text wrapMode="word" fg={goal() ? G.hi : G.lo}>{short(goal()) || NO_GOAL}</text></Panel>
       <Panel title="STATUS">
+        <Show when={UNSANDBOXED}><Row name="Sandbox" value="SANDBOX OFF" fg={G.amber} /></Show>
         <Turn name="Tor" />
-        <Turn name="ngrok" />
         <box flexDirection="row"><box width={21}><Switch name="Methhead" on={methhead.on(at.sessionID)} /></box>
           <text wrapMode="none" selectable={false} fg={G.mid} onMouseUp={click(() => methhead.toggle(at.sessionID))}>{methhead.on(at.sessionID) ? "[turn off]" : "[turn on]"}</text></box>
         <Switch name="Performance" on={perf} />
@@ -232,9 +256,12 @@ export default Plugin.define({
     // OpenCode's footer does not scroll, so this stays at the bottom. The margin: as wide as the panels above.
     ctx.ui.slot({ append: "sidebar.footer", render: (at) => <box marginRight={1} backgroundColor={G.bk}><Context id={at.sessionID} /></box> })
 
+    // Without the sandbox: whether the bottom line has 23 columns, for the button and SANDBOX OFF. A running reply leaves fewer at 80.
+    const [room, setRoom] = createSignal(true)
     // Under the message box, at every window size, in OpenCode's own colours. While a reply runs, what does not fit beside "esc interrupt" wraps out of sight, the last first.
-    ctx.ui.slot({ append: "prompt.footer.status", render: () => <box flexDirection="row" flexWrap="wrap" height={1} overflow="hidden" columnGap={2} minWidth={10} flexShrink={!asked() && here() && ctx.data.session.status(here()) === "running" ? 999 : 0}>
-      <text wrapMode="none" selectable={false} fg={asked() ? ctx.theme.text.feedback.warning.base : ctx.theme.text.base} onMouseUp={click(() => leave("projects"))}>{!asked() ? "◄ projects" : `◄ stop the reply? again ${asked() === "projects" ? "to leave" : `for ${asked()}`}`}</text>
+    ctx.ui.slot({ append: "prompt.footer.status", render: () => <box flexDirection="row" flexWrap="wrap" height={1} overflow="hidden" columnGap={2} minWidth={10} onSizeChange={UNSANDBOXED ? function () { setRoom(this.width >= 23) } : undefined} flexShrink={!asked() && here() && ctx.data.session.status(here()) === "running" ? 999 : 0}>
+      <text wrapMode="none" selectable={false} fg={asked() ? ctx.theme.text.feedback.warning.base : ctx.theme.text.base} onMouseUp={click(() => leave("projects"))}>{!asked() ? (room() ? "◄ projects" : "◄") : `◄ stop the reply? again ${asked() === "projects" ? "to leave" : `for ${asked()}`}`}</text>
+      <Show when={UNSANDBOXED}><text wrapMode="none" selectable={false} fg={G.amber}>SANDBOX OFF</text></Show>{/* also in the reduced line: a window without the sidebar has no other sign */}
       <For each={mem() && !asked() ? [here() && methhead.on(here()) && "Methhead", on.Tor && "Tor", perf && "Perf", `${mem()[0]}/${mem()[1]} GB`].filter(Boolean) : []}>{(t) => <text wrapMode="none" fg={ctx.theme.text.muted}>{t}</text>}</For>
     </box> })
 

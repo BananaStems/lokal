@@ -3,6 +3,8 @@
 # start Tor and the model, then open OpenCode through scripts/agent.sh. START_TOR, START_PERF = y|n skip the prompts.
 #   scripts/start.sh [projects/<name>]   START_DRYRUN=1 prints the agent.sh line instead of acting
 #   scripts/start.sh --stop-model        stops the hidden model server (the launcher's M key)
+#   scripts/start.sh --note-tor-chats <pid>  notes that chats saved to disk from now on are a Tor session's
+#   scripts/start.sh --end-tor-chats     deletes those, unless a session is still open: stops the model, which saves its chats first
 #   scripts/start.sh --lpm-restore       turns Low Power Mode back on where PERF_RESTORE_LPM_AC, _BATT = 1 (the launcher, once)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -10,7 +12,7 @@ cd "$ROOT" || exit 1
 TOR_CHECK="$ROOT/scripts/tor-check"
 
 # The only processes this script may stop, matched on the program path at the start of the command
-# (so an editor or grep naming these paths never matches). Kinds: ego, tor-browser, tor-agent, model.
+# (so an editor or grep naming these paths never matches). Kinds: ego, tor-browser, tor-agent, agent, model.
 match_procs() {
   awk -v ego="/Applications/ego lite.app/Contents/MacOS/ego lite" \
       -v browser="$HOME/Library/Application Support/Lokal/browser/obscura-" -v filter="$ROOT/scripts/browser-filter.py 9224 tor " '
@@ -22,6 +24,7 @@ match_procs() {
         else if (index(c, browser) == 1 && index(c, " mcp --http --port 9222 ")) print p, "tor-browser"
         else if (c ~ /^[^ ]*\/[Pp]ython[0-9.]* -I / && index(c, filter)) print p, "tor-browser"
         else if (c ~ /^([^ ]*\/)?opencode --standalone/ && cmd[par[p]] ~ /agent\.sh( .*)? --tor( |$)/) print p, "tor-agent"
+        else if (c ~ /^([^ ]*\/)?opencode --standalone/ && (par[p] == 1 || cmd[par[p]] ~ /agent\.sh( |$)/)) print p, "agent"  # 1: its agent.sh was killed
         else if (c ~ /^([^ ]*\/)?llama-server / && index(c, "--alias qwen4-heretic")) print p, "model"
       }
     }'
@@ -56,14 +59,57 @@ lpm_restore() {
 [ "${1:-}" = --lpm-restore ] && { lpm_restore; exit 0; }
 pids() { ps -axo pid=,ppid=,command= | match_procs | awk -v k="$1" '$2 == k { print $1 }'; }
 gone() { for _ in $(seq 1 "$2"); do [ -z "$(pids "$1")" ] && return 0; sleep 1; done; return 1; }
-stop_model() { [ -z "$(pids model)" ] || { kill $(pids model) 2>/dev/null; gone model 10 || kill -9 $(pids model) 2>/dev/null; }; }
-[ "${1:-}" = --stop-model ] && { stop_model; exit 0; }
+# 30 s: at its stop the server saves its chats to disk. Only the servers of now: another window may start a new one meanwhile.
+stop_model() {
+  local s p; p=$(pids model); [ -n "$p" ] || return 0
+  for s in TERM KILL; do
+    kill -$s $p 2>/dev/null
+    for _ in $(seq 1 30); do pids model | grep -qxF "$p" || return 0; sleep 1; done
+  done
+  return 1
+}
 holder() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 { print $1 " (pid " $2 ")" }'; }
 healthy() { [ -n "$(pids model)" ] && curl -s -m2 http://127.0.0.1:8080/health | grep -q '"ok"'; } # ours only: another server on :8080 must not pass
 loading() { [ -n "$(pids model)" ] || return 1; local c; c=$(curl -s -m2 -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/health); [ $? = 7 ] || [ "$c" = 503 ]; }  # 7: its port is not open yet
 say() { printf '\033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf 'start: %s\n' "$*" >&2; }
 die() { printf '\033[31m✗\033[0m start: %s\n' "$*" >&2; exit 1; }
+
+# Chats of Tor sessions must not stay on disk (scripts/serve.sh keeps them there). The note tells from when on.
+TOR_NOTE="$HOME/Library/Caches/Lokal/tor-session"
+sessions() { pids agent; pids tor-agent; }
+# Its session is opening, open or closing, in another window than this one or the agent.sh that called this.
+note_in_use() {
+  local p; p=$(cat "$TOR_NOTE" 2>/dev/null)
+  [ -n "$p" ] && [ "$p" != $$ ] && [ "$p" != "$PPID" ] && ps -o command= -p "$p" 2>/dev/null | grep -qE '^([^ ]*/)?bash .*scripts/(start|agent)\.sh'
+}
+# A note that is still there keeps its time: the chats of its session are not deleted yet.
+write_note() {
+  mkdir -p "${TOR_NOTE%/*}" && [ ! -L "$TOR_NOTE" ] && [ ! -d "$TOR_NOTE" ] && echo "$1" >"$TOR_NOTE.new" &&
+    { [ ! -e "$TOR_NOTE" ] || touch -r "$TOR_NOTE" "$TOR_NOTE.new"; } && mv -f "$TOR_NOTE.new" "$TOR_NOTE"
+}
+note_tor_chats() {
+  scripts/serve.sh --has-disk-cache || return 0
+  [ "$(cat "$TOR_NOTE" 2>/dev/null)" = "$1" ] || write_note "$1" ||
+    die "could not write $TOR_NOTE, and without it the chats of this Tor session could stay on disk. Is the disk full?"
+}
+end_tor_chats() {
+  [ -e "$TOR_NOTE" ] || [ -L "$TOR_NOTE" ] || return 0
+  ! note_in_use || return 0
+  # With another session open its end does this. The number goes from the note first, or that one could take this session for one
+  # that still cleans up; then the second look, as it may have ended before the number went.
+  # shortcut: a project whose OpenCode is not up yet (1 to 2 s) is not seen, and loses its model; count its agent.sh too when that happens in practice.
+  [ -z "$(sessions)" ] || { write_note ""; [ -z "$(sessions)" ] || return 0; }
+  # In ( ): what bash cannot print in a window that was closed would end up in the next $(...), here among the model's process numbers.
+  [ -z "$(pids model)" ] || (say "stopping the model, to delete its copies of the Tor chats")
+  stop_model || { warn "the model did not stop, so its copies of the Tor chats are still on disk"; return 1; }
+  scripts/serve.sh --forget-tor-chats
+}
+case "${1:-}" in
+  --stop-model) stop_model; end_tor_chats; exit 0 ;;   # what a session that crashed had the server save by this stop
+  --note-tor-chats) note_tor_chats "$2"; exit ;;
+  --end-tor-chats) end_tor_chats; exit ;;
+esac
 free_gb() { vm_stat | awk '/page size of/ { ps = $8 } /^Pages (free|inactive|speculative):/ { n += $NF } END { printf "%.1f", n * ps / 1073741824 }'; }
 
 # 1. Pick: names only, nothing inside a project is read.
@@ -195,6 +241,19 @@ if [ "$TOR" = 1 ]; then
   say "Tor connected"
 fi
 
+# A Tor session that is closing in another window stops the model: wait for that, then end what an earlier one left.
+if note_in_use && [ -z "$(sessions)" ]; then
+  say "waiting for the Tor session that is opening or closing in another window"
+  for _ in $(seq 1 60); do note_in_use && [ -z "$(sessions)" ] || break; sleep 1; done
+fi
+end_tor_chats
+# Also for a Tor chat that goes on after Tor was turned off, as in agent.sh.
+if { [ "$TOR" = 1 ] || { [ "${LOKAL_LIST:-}" = tor ] && [ "${LOKAL_SANDBOX:-}" != off ]; }; } && scripts/serve.sh --has-disk-cache; then
+  # The stop saves the chats of before to disk, older than the note, so they stay. With a session open they may be deleted too.
+  [ -n "$(sessions)" ] || [ -z "$(pids model)" ] || { say "restarting the model, to keep Tor chats apart from your others"; stop_model; }
+  note_tor_chats $$   # agent.sh keeps this process number
+fi
+
 # 4. Model: reuse a healthy server; otherwise replace a stuck one and start it hidden, so there is no window to close by accident.
 MODEL_LOG="$HOME/Library/Logs/Lokal/model.log"  # outside the kit, where the sandboxed agents can neither read nor write it
 if [ -z "${RESTART_MODEL:-}" ] && loading; then   # another window, or this one before a Ctrl-C, has just started it
@@ -220,7 +279,8 @@ else
   healthy || { tail -n 15 "$MODEL_LOG" >&2; die "model not ready (stopped, or not up in 180 s). The end of its log is above; all of it: $MODEL_LOG"; }
   say "model ready"
 fi
-echo "  It stays loaded when you close this window. To free its memory, open Lokal and press M."
+if [ -e "$TOR_NOTE" ]; then echo "  It stops when you leave your last open project, and its copies of your Tor chats are deleted."
+else echo "  It stays loaded when you close this window. To free its memory, open Lokal and press M."; fi
 
 # 5. Open OpenCode in this window, Tor or open mode. agent.sh restores Low Power Mode from here on.
 trap - EXIT INT TERM

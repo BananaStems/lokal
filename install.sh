@@ -97,6 +97,7 @@ model_source() { if [ -n "${INSTALL_MODEL_FROM:-}" ] && shards_in "$INSTALL_MODE
 formula_ver() { [ -x "${BREW:-}" ] || return 0; "$BREW" list --versions "$1" 2>/dev/null | awk '{print $NF; exit}' || true; }
 latest_ver() { [ -x "${BREW:-}" ] || return 0; "$BREW" info --formula "$1" 2>/dev/null | sed -n '1s/^==> [^:]*: .*stable \([^ ,]*\).*/\1/p; 1s/^==> [^:]*: stable \([^ ,]*\).*/\1/p' || true; }
 tested_ver() { printf '%s\n' "${TESTED_TXT:-}" | awk -v n="$1" '$1 == n {print $2; exit}'; }
+is_tested() { printf '%s\n' "${TESTED_TXT:-}" | awk -v n="$1" -v v="$2" '$1 == n {for (i = 2; i <= NF; i++) if ($i == v) f = 1} END {exit !f}'; }
 cmd_of() { case $1 in llama.cpp) echo llama-server;; *) echo "$1";; esac; }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }  # is $1 newer than $2
 
@@ -111,7 +112,7 @@ version_table() {
     inst=$(formula_ver "$f"); lat=$(latest_ver "$f"); tst=$(tested_ver "$f"); note=""
     if [ -n "$inst" ]; then
       if [ -n "$lat" ] && [ "$inst" != "$lat" ]; then
-        case $f in llama.cpp|opencode) if newer "$lat" "$tst" && ! newer "$tst" "$inst"; then note="newer than tested, left as is"; fi;; esac
+        case $f in llama.cpp|opencode) if newer "$lat" "$tst" && ! newer "$tst" "$inst" && ! is_tested "$f" "$lat"; then note="newer than tested, left as is"; fi;; esac
         [ -n "$note" ] || { OUTDATED="$OUTDATED $f"; note="update available"; }
       fi
     # hf must be Homebrew's own (it bundles hf-xet), so an hf elsewhere on PATH does not count.

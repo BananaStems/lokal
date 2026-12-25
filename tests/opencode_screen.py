@@ -68,7 +68,7 @@ class Model(http.server.BaseHTTPRequestHandler):
 
 class OpenCode:
     """OpenCode in a pseudo-terminal, the text on its screen (cells), and each cell's background, underline and text colour (pens)."""
-    def __init__(self, name, cols=140, rows=40, model=True, busy=False, goal="", server=Model, mcp={}, **env):
+    def __init__(self, name, cols=140, rows=40, model=True, busy=False, goal="", server=Model, mcp={}, plugins=[], context=262144, **env):
         self.y, self.x, self.raw, self.code, self.pen = 0, 0, "", None, (None, False, None)
         self.drawing, self.each = False, None  # each: called with the screen after every whole drawing
         self.model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server); self.model.busy, self.model.daemon_threads = busy, True
@@ -82,9 +82,9 @@ class OpenCode:
         shutil.rmtree(home + "/cfg", ignore_errors=True); shutil.copytree(ROOT + "/scripts/project/plugins", home + "/cfg/plugins")
         for f in glob.glob(home + "/cfg/plugins/lokal-status/*.ts*"):
             src = open(f).read().replace("127.0.0.1:8080", f"127.0.0.1:{port}"); open(f, "w").write(src)
-        conf = {"model": "llamacpp/m", "small_model": "llamacpp/m", "enabled_providers": ["llamacpp"], "share": "disabled", "mcp": {"servers": mcp}, "providers": {"llamacpp": {
+        conf = {"model": "llamacpp/m", "small_model": "llamacpp/m", "enabled_providers": ["llamacpp"], "share": "disabled", "plugins": plugins, "mcp": {"servers": mcp}, "providers": {"llamacpp": {
             "name": "local", "package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": f"http://127.0.0.1:{port}/v1"},
-            "models": {"m": {"name": "Stand-in", "limit": {"context": 262144, "output": 32768}}}}}}
+            "models": {"m": {"name": "Stand-in", "limit": {"context": context, "output": 32768}}}}}}
         base = {k: v for k, v in os.environ.items() if not k.upper().endswith("_PROXY") and not k.startswith(("OPENCODE", "LOKAL", "AGENT_"))}
         full = {**base, "TERM": "xterm-256color", "COLORTERM": "truecolor", "OPENCODE_CONFIG_DIR": home + "/cfg", "OPENCODE_CONFIG_CONTENT": json.dumps(conf),
                 "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "NO_PROXY": "127.0.0.1,localhost", "OPENCODE_CLI_CONFIG_CONTENT": CLI,
@@ -152,13 +152,28 @@ class OpenCode:
             if self.code is not None: return False
         return False
 
+    def box(self):
+        """The input box as (its text without white space, the line under it, which names the model); ("", "") when there is none."""
+        rows = self.screen().split("\n")
+        end = next((y for y in reversed(range(len(rows))) if "╹▀" in rows[y]), 0)
+        x, top = rows[end].find("╹"), end
+        while top and rows[top - 1][x] == "┃": top -= 1
+        if top == end: return "", ""
+        width = len(rows[end][x + 1:]) - len(rows[end][x + 1:].lstrip("▀"))
+        inside = [r[x + 1:x + 1 + width] for r in rows[top:end]]
+        return "".join("".join(inside[:-2]).split()), inside[-1]
+
     def type(self, text, enter=True):
         for c in text: os.write(self.fd, c.encode()); self.until(lambda s: False, .02)
         if not enter: return
-        self.until(lambda s: False, .4); still = lambda s: re.sub(r"\d", "", s); was = still(self.screen())
-        for _ in range(4):  # right after its start, on a busy Mac, OpenCode ignores an Enter
-            os.write(self.fd, b"\r")
-            if self.until(lambda s: still(s) != was, 1.5) or self.code is not None: return
+        self.until(lambda s: False, .4); want = "".join(text.lstrip("!").split())  # "!" turns the box into a shell's
+        # OpenCode draws and takes keys before it has read its config: the box then names a model of its own, and an Enter is refused or fails the chat.
+        if self.box()[1]: self.until(lambda s: "Stand-in" in self.box()[1] or "Shell" in self.box()[1], 10)
+        still = lambda s: re.sub(r"\d", "", s); was = still(self.screen())
+        # It can ignore an Enter and keep the text, while other parts of the screen still change.
+        taken = (lambda s: want not in self.box()[0]) if want in self.box()[0] else (lambda s: still(s) != was)  # else: a dialog
+        os.write(self.fd, b"\r")
+        if not self.until(taken, 10) and self.code is None: raise AssertionError(f"Enter did not send {text!r}:\n{self.screen()}")
 
     def ctrl_x(self, key): os.write(self.fd, b"\x18"); self.until(lambda s: False, .2); os.write(self.fd, key.encode())
 

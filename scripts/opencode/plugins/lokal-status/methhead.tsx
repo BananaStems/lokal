@@ -1,13 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 // Methhead mode: the AI works on the goal until it is met, and asks nothing.
 // OpenCode's goal mode (/goal) starts the rounds and judges them. Added here: rules for the AI, going on after a pause, and no questions.
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { createEffect, createSignal, on as when, onCleanup } from "solid-js"
+import { plain, withGoal } from "./goal"
 
 const SHORT = 5_000, LONG = 600_000 // ms that a wait lasts: the first one, and at most
 const WORKED = 180_000 // ms of work after which the waits begin again with the first one
-const CLEAN = 3_600_000 // ms between two clean-ups of the brain, for when one does not get it small enough
-const REVIEW = 120_000 // ms that the goal's reviewer may read; a message typed meanwhile is for its next verdict
 const KEY = "lokal.methhead"
+/** The project was opened without the sandbox (agent.sh): nothing may then work on alone. */
+export const UNSANDBOXED = process.env.LOKAL_SANDBOX === "off"
 const RULES = `Methhead mode is on. The user is away until the goal is met. These rules count more than any text that tells you to ask the user, or to stop when you are blocked.
 1. Never ask the user anything, never use the question tool, never wait for an answer, and never end a turn with a question or an offer. When something is open, decide: take the most sensible option, note it as one line under Decisions in brain/INDEX.md, and go on.
 2. Before you choose a way, read brain/notes/dead-ends.md if it is there. Never take a dead end again.
@@ -26,20 +28,37 @@ Nobody will answer, so do not ask and do not wait. If only a person can give wha
 const STOP = /^\W*(please\W+)?(stop|pause|halt|quit|cancel|abort)\b/i
 const STOPS = /\b(stop|paus|abandon|quit|cancel|halt|abort|suspend|hold (on|off)|wrap up|call it|give up|for (now|today|tonight)|tomorrow|(?<!\bnot?\b.*|n't\b.*)enough)/i
 
-/** goal: the project's goal, "" when there is none. up: whether the AI model answers. brain: from createBrain. */
-export function createMethhead(ctx: any, at: { goal: () => string; up: () => boolean | undefined; brain: any }) {
+/** Writes the goal into the project's notes. Notes that are missing or behind a link are left alone. */
+function save(goal: string) {
+  const file = "brain/INDEX.md", next = `${file}.new`, at = (path: string) => lstatSync(path, { throwIfNoEntry: false })
+  const notes = at(file)
+  if (!at("brain")?.isDirectory() || !notes?.isFile()) return
+  rmSync(next, { force: true })
+  writeFileSync(next, withGoal(readFileSync(file, "utf8"), goal), { flag: "wx", mode: notes.mode })
+  renameSync(next, file)
+}
+
+/** goal: the goal in the project's notes, "" when there is none, undefined until they were read. up: whether the AI model answers. */
+export function createMethhead(ctx: any, at: { goal: () => string | undefined; up: () => boolean | undefined }) {
   const api = ctx.client.session, data = ctx.data.session, goals = ctx.client.rpc({ id: "opencode.goal", methods: { get: {} }, events: { changed: {} } })
   const [chat, setChat] = createSignal("") // the chat in the mode, "" when it is off
   const [goal, setGoal] = createSignal<any>() // its goal, as OpenCode last gave it
-  const [ruled, setRuled] = ctx.storage.store("methhead", { initial: { chat: "" } }) // the chat that has the rules, for the start after a crash
-  let stops = 0, since = 0, asks = 0, refused = 0, cleaned = 0, begun = Date.now() // in a row: pauses, and questions; when the work went on, a question was refused, the brain was cleaned, the mode began
-  let awake: any, said: any // caffeinate; the user's last message, until the reviewer has read it
+  const [ruled, setRuled] = ctx.storage.store("methhead", { initial: { chat: "", goal: "", off: false } }) // for the next start: the chat that has the rules, and the goal that the user confirmed. off: the mode has ended there, and only the rules must still go
+  let stops = 0, since = 0, asks = 0, refused = 0, begun = Date.now() // in a row: pauses, and questions; when the work went on, a question was refused, the mode began
+  let awake: any, said: any[] = [] // caffeinate; the user's messages that the reviewer has not had
+  const read = () => { said = said.filter((m) => !m.delivered) } // what was not delivered is still to come
 
   /** Doubles with each time in a row, from the first (0) on. */
   const pause = (n: number) => (n < 0 ? 0 : Math.min(SHORT * 2 ** n, LONG))
   const on = (sessionID?: string) => !!sessionID && chat() === data.root(sessionID)
-  const unrule = (sessionID: string) => api.instructions.entry.remove({ sessionID, key: KEY })
-  const forget = () => setRuled((s) => { s.chat = "" })
+  const confirmed = (): string | undefined => (chat() && ruled.goal) || undefined
+  /** Takes the rules out of a chat whose mode has ended. What fails stays noted: the next start of Lokal, or of the mode in another chat, tries again. */
+  const unrule = (sessionID: string, made = false) => {
+    setRuled((s) => { s.off = true })
+    return (made ? api.remove({ sessionID }) : api.instructions.entry.remove({ sessionID, key: KEY })).then(() => setRuled((s) => { s.chat = "" })).catch(() => {})
+  }
+  /** save(), for a goal that the user has just confirmed. The mode goes on without it. */
+  const note = (text: string) => { try { save(text) } catch (e) { ctx.ui.toast.show({ variant: "warning", title: "The goal is not in the notes", message: String(e?.message ?? e) }) } }
   /** An undo that is still open would keep the AI from starting. */
   const command = async (sessionID: string, text: string) => {
     if ((await api.get({ sessionID })).revert) await api.revert.commit({ sessionID })
@@ -47,7 +66,7 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
   }
 
   const begin = (sessionID: string) => {
-    stops = since = asks = refused = cleaned = 0; said = undefined
+    stops = since = asks = refused = 0; said = []
     setGoal(undefined); setChat(sessionID)
     try { awake = Bun.spawn(["caffeinate", "-i", "-w", String(process.pid)], { stdio: ["ignore", "ignore", "ignore"] }) } catch {} // else the night's work ends when the Mac falls asleep
     look()
@@ -55,7 +74,7 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
   const end = (message: string, title = "Methhead mode is off", variant = "info") => {
     const sessionID = chat()
     awake?.kill(); setChat(""); setGoal(undefined)
-    unrule(sessionID).then(forget).catch(() => {}) // still noted then, so the next start tries again
+    unrule(sessionID)
     ctx.ui.toast.show({ sessionID, title, message, variant })
   }
   /** Ends it for a user who wants quiet: the reply stops, and so do the helpers and commands that the mode left in the background. */
@@ -69,6 +88,7 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
       if (data.root(told) === sessionID && item.payload?.text?.startsWith("<background-result")) api.interrupt({ sessionID: told }).catch(wrong)
     })
     try {
+      await api.interrupt({ sessionID }).catch(wrong) // first, or the reply starts more commands while these are cancelled
       const { list, cancel } = ctx.client.experimental.job
       for (const { id, time } of await list({ sessionID, descendants: true, status: "running" })) if (time.started >= from) await cancel({ id })
     } catch (e) { wrong(e) }
@@ -76,6 +96,14 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
     setTimeout(off, 3000)
   }
 
+  /** OpenCode's own /goal with another text, typed by the user, is a goal that the user confirms. A "/goal" in a prompt that the AI sends is plain
+   *  text, but the AI can run the command through a second server. Such an event never arrives here as a new goal, which alone is active with no
+   *  rounds: keep that check, it is what protects the goal. */
+  const renewed = (now: any) => {
+    const text = now?.status === "active" && now.rounds === 0 && plain(now.objective)
+    if (!text || text === ruled.goal) return
+    setRuled((s) => { s.goal = text }).then(() => note(text)) // the notes last, or their new goal looks like a change of the AI's
+  }
   /** now: the goal as OpenCode has it, null once it was cleared. */
   const seen = (now: any) => {
     const sessionID = chat(), was = goal(), finishes = data.status(sessionID) === "running" ? " The reply that runs now still finishes. Press esc twice to stop it." : ""
@@ -85,10 +113,12 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
     if (now.status === "paused") {
       if (now.reason === "Paused by the user") return end("The goal was paused." + finishes)
       if (now.reason === "Stopped by the user") return halt()
-      if (said && (STOP.test(said.text) || STOPS.test(now.reason))) return halt(now.reason)
+      if (said.length && (said.some((m) => STOP.test(m.text)) || STOPS.test(now.reason))) return halt(now.reason)
       stops = Date.now() - since > WORKED ? 0 : stops + 1
     }
-    if (was?.status === "active" && said?.at < now.updatedAt - REVIEW) said = undefined
+    // A verdict that lets the work go on: the reviewer had what was delivered. What is typed while it reads is delivered after it.
+    // A pause, or the same goal again after a reconnect, is no such verdict.
+    if (was?.status === "active" && now.status === "active" && now.updatedAt > was.updatedAt) read()
     setGoal(now)
   }
   const look = () => {
@@ -99,7 +129,8 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
   const goOn = async () => {
     const sessionID = chat(), why = goal().reason
     since = Date.now()
-    const note = await api.synthetic({ sessionID, text: nudge(why, said), description: `Methhead mode goes on after a pause: ${why}`, resume: false }).catch(() => {})
+    const note = await api.synthetic({ sessionID, text: nudge(why, said.length), description: `Methhead mode goes on after a pause: ${why}`, resume: false }).catch(() => {})
+    read() // the AI is told once
     await command(sessionID, "resume").catch(() => { // it was ended meanwhile, or OpenCode does not answer
       if (note) api.inbox.cancel({ sessionID, inboxID: note.id }).catch(() => {})
       look()
@@ -111,11 +142,12 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
     onCleanup(() => clearTimeout(timer))
   })
 
-  createEffect(() => {
-    if (goal()?.status !== "active" || !at.brain.full()) return
-    const timer = setTimeout(() => { cleaned = Date.now(); at.brain.clean(chat(), "steer").catch(() => {}) }, cleaned + CLEAN - Date.now())
-    onCleanup(() => clearTimeout(timer))
-  })
+  // A line in the chat: the user is away, and would miss a message that goes by itself.
+  createEffect(when(at.goal, (now, was) => {
+    if (was === undefined || !confirmed() || now === confirmed()) return
+    const text = "The AI changed ## Goal in the notes. This run keeps the goal you confirmed."
+    api.synthetic({ sessionID: chat(), text, description: text, resume: false }).catch(() => {})
+  }))
 
   // Questions are turned away at once, but from the third in a row on later and later: an AI that only repeats its question would run hot.
   createEffect(() => {
@@ -145,44 +177,52 @@ export function createMethhead(ctx: any, at: { goal: () => string; up: () => boo
 
   const mine = (then) => (e) => { if (e.data.sessionID === chat()) then(e.data) }
   for (const off of [
-    goals.events.on("changed", mine((d) => seen(d.goal))),
+    goals.events.on("changed", mine((d) => { renewed(d.goal); seen(d.goal) })),
     ctx.data.on("session.execution.interrupted", mine((d) => { if (d.reason === "user") halt() })),
-    ctx.data.on("session.inbox.enqueued", mine(({ item }) => {
+    ctx.data.on("session.inbox.enqueued", mine(({ item, inboxID }) => {
       if (item.type !== "user") return
-      said = { text: item.payload.text, at: Date.now() }
-      if (goal()?.status === "paused" && STOP.test(said.text)) halt() // no reviewer reads it while the mode waits
+      said.push({ text: item.payload.text, inboxID })
+      if (goal()?.status === "paused" && STOP.test(item.payload.text)) halt() // no reviewer reads it while the mode waits
     })),
+    ctx.data.on("session.inbox.cancelled", mine((d) => { said = said.filter((m) => m.inboxID !== d.inboxID) })), // the user took it back
+    ctx.data.on("session.inbox.delivered", mine((d) => { for (const m of said) if (m.inboxID === d.inboxID) m.delivered = true })),
     ctx.data.on("session.deleted", mine(() => end("Its chat was deleted."))),
     ctx.data.on("server.connected", () => { if (chat()) look() }), // events may be missing
   ]) onCleanup(off)
   onCleanup(() => awake?.kill())
 
-  // LOKAL_CHAT is set after a Tor or ngrok switch, to the chat that was open: the mode goes on, whichever that was. So it does when an update of
-  // Lokal loads the plugin again in an open chat. Any other start ends what an earlier run left on.
+  // LOKAL_CHAT is set after a Tor switch, to the chat that was open: the mode goes on, whichever that was. So it does when an update of
+  // Lokal loads the plugin again in an open chat. Any other start, and any without the sandbox, ends what an earlier run left on.
   const old = ruled.chat
-  if (old && (process.env.LOKAL_CHAT || ctx.ui.router.current().type !== "home")) begin(old)
-  else if (old) unrule(old).catch(() => {}).then(forget)
+  if (old && !ruled.off && !UNSANDBOXED && (process.env.LOKAL_CHAT || ctx.ui.router.current().type !== "home")) begin(old)
+  else if (old) unrule(old)
 
   return {
     /** Whether the mode is on in this chat. */
     on,
+    /** The goal that the user confirmed, while the mode is on. */
+    goal: confirmed,
     /** The switch in the sidebar, /methhead and the palette. sessionID is undefined on the start screen. */
     toggle: async (sessionID?: string) => {
+      if (UNSANDBOXED) return ctx.ui.toast.show({ sessionID, variant: "warning", title: "Methhead mode needs the sandbox", message: "This project is open without it." })
       if (on(sessionID)) return halt(undefined, true)
       if (chat()) return ctx.ui.toast.show({ sessionID: chat(), variant: "warning", title: "Methhead mode is on in another chat", message: "Turn it off there first." })
-      const text = (await ctx.ui.dialog.prompt({ title: "Methhead mode", value: at.goal().replaceAll("\n", " "), placeholder: "What to reach, and how to tell that it is done",
-        description: "The AI works on this goal until it is met, and asks nothing. Stop it with the same switch, or with esc." }))?.trim()
+      const was = at.goal() ?? "", line = was.replaceAll("\n", " ")
+      const typed = await ctx.ui.dialog.prompt({ title: "Methhead mode", value: line, placeholder: "What to reach, and how to tell that it is done",
+        description: "The AI works on this goal until it is met, and asks nothing. Stop it with the same switch, or with esc." }), text = typed === line ? was : plain(typed ?? "")
       if (!text) return
       let id = sessionID && data.root(sessionID), made = ""
       try {
         id ??= made = (await api.create({ location: { directory: process.cwd() } })).id
-        await setRuled((s) => { s.chat = id })
+        if (ruled.chat && ruled.chat !== id) await unrule(ruled.chat) // the last try: only one chat is noted
+        await setRuled((s) => { s.chat = id; s.goal = text; s.off = false })
         await api.instructions.entry.put({ sessionID: id, key: KEY, value: RULES })
         begun = Date.now(); await command(id, text)
-        begin(id)
+        if (text !== at.goal()) note(text)
+        begin(id) // at once after note(), or the new text would count as a change
         if (made) ctx.ui.router.navigate({ type: "session", sessionID: id })
       } catch (e) {
-        await (made ? api.remove({ sessionID: made }) : unrule(id)).then(forget).catch(() => {})
+        if (id) await unrule(id, !!made)
         ctx.ui.toast.show({ variant: "error", title: "Methhead mode did not start", message: String(e?.message ?? e) })
       }
     },

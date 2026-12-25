@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Blocks commits that leave a brain INDEX.md over budget, incomplete or repetitive.
+# Makes room in an INDEX.md over budget (brain-fit.sh), then blocks commits that leave a brain INDEX.md over budget, incomplete or repetitive.
 # Every brain (kit and project) is its own repo with INDEX.md at its top.
 HOOKS=$(cd "$(dirname "$0")" && pwd -P)
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -8,4 +8,32 @@ grep -qx 'INDEX.md' <<<"$staged" || exit 0
 # Check the staged copy: that is what gets committed, not the file on disk.
 tmp=$(mktemp "${TMPDIR:-/tmp}/brain-index.XXXXXX"); trap 'rm -f "$tmp"' EXIT
 git show :INDEX.md > "$tmp"
+# The name a note is tracked under: the Mac's disk takes Done.md and done.md for one file.
+tracked() { local t; t=$(git ls-files ":(icase)$1" | head -1); echo "${t:-$1}"; }
+unstaged() { ! git show ":$(tracked "$1")" 2>/dev/null | cmp -s - "$1"; }
+# Lines that a blocked commit moved into a note must not be left out of the next one.
+for f in $(sed -n 's|^- older: \(notes/[a-z]*\.md\)$|\1|p' "$tmp"); do
+  case $f in notes/done.md|notes/decisions.md|notes/list.md) ;; *) continue;; esac
+  unstaged "$f" || continue
+  [ -e "$f" ] || { echo "commit blocked: INDEX.md points to $f, which is missing: restore it or remove that line"; exit 1; }
+  echo "commit blocked: INDEX.md points to $f, which is not staged as it is now: git add $f, then commit again without naming files"; exit 1
+done
+cap=$(sed -n 's/^cap=//p' "$HOOKS/../brain-check.sh")
+if [ $(($("$HOOKS/../brain-check.sh" "$tmp" size) / 4)) -gt "$cap" ]; then
+  # brain-fit.sh works on the files on disk and they are staged after it: what is not staged yet would slip in.
+  for f in INDEX.md notes/done.md notes/decisions.md notes/list.md; do
+    [ ! -f "$f" ] || [ -L notes ] || [ -L "$f" ] || ! unstaged "$f" || { echo "commit blocked: $f differs from what is staged: git add $f and commit again"; exit 1; }
+  done
+  moved=$("$HOOKS/../brain-fit.sh" .)
+  [ $? -le 1 ] || { echo "commit blocked: INDEX.md could not be shortened, see above"; exit 1; }
+  if [ -n "$moved" ]; then
+    echo "$moved"
+    set -- INDEX.md
+    for f in $(sed 's/.* to //' <<<"$moved"); do set -- "$@" "$(tracked "$f")"; done
+    git add -f -- "$@" || exit 1
+    # git commit -- <paths> commits from its own index; the one that stays afterwards is index.lock.
+    case ${GIT_INDEX_FILE-} in */next-index-*) GIT_INDEX_FILE=${GIT_INDEX_FILE%/*}/index.lock git add -f -- "$@" || exit 1;; esac
+    git show :INDEX.md > "$tmp"
+  fi
+fi
 "$HOOKS/../brain-check.sh" "$tmp" || { echo "commit blocked: fix INDEX.md and git add it again"; exit 1; }

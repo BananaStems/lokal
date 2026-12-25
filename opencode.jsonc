@@ -5,7 +5,7 @@
   "small_model": "llamacpp/qwen4-heretic",
   "enabled_providers": ["llamacpp"],
   "share": "disabled",
-  "plugins": ["./scripts/session-start"],
+  "plugins": ["./scripts/session-start", "./scripts/brain-search"],
   "providers": {
     "llamacpp": {
       "name": "llama.cpp (local)",
@@ -19,8 +19,9 @@
       }
     }
   },
-  // 26k kept free, whatever the context size, covers the longest reply (8k thinking + answer, 24.5k cap).
-  "compaction": { "auto": true, "buffer": 26000, "keep": { "tokens": 20000 } },
+  // buffer: summarised at 200,000 tokens; agent.sh sets 26,000 where the context is smaller (26k covers the longest reply,
+  // 8k thinking + answer, 24.5k cap). The sidebar has the same rule: scripts/opencode/plugins/lokal-status/tui.tsx.
+  "compaction": { "auto": true, "buffer": 62144, "keep": { "tokens": 20000 } },
   // --auto approves everything except these. Shell matching is best effort (docs), so this is a guard, not a sandbox.
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "deny" },

@@ -13,5 +13,3 @@ Limits
   is not Tor Browser: a site may still recognise it.
 - The agent can reach services on this Mac, but not your local network.
 - Only test systems you are authorised to test.
-- An ngrok tunnel hides your IP address from ngrok, but ngrok still sees your
-  account and this Mac's name.

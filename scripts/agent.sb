@@ -3,6 +3,7 @@
 ; Params: ROOT (kit), UP (regex of ROOT's parent folders), HOME, PROJ (project folder, or /nonexistent-project in kit mode),
 ; KITW (ROOT in kit mode, /nonexistent-kit in project mode),
 ; PTMP, UTMP, OCHOME (project mode: /private/tmp, the user's temp and cache folders, HOME; kit mode: /nonexistent-*),
+; OTHER, OTHER2, OTHER3, OTHER4 (the folders of the chat list that this session does not use: ordinary or Tor),
 ; MARK (a made-up service name, new for each session: scripts/stop-leftovers finds the session's programs by it). Later rules win.
 ; Reads: your home folder and other drives are hidden; only the kit (or project), OpenCode's folders and the tools below show.
 (deny file-read* (subpath "/Users") (subpath "/Volumes"))
@@ -91,6 +92,11 @@
   (subpath (string-append (param "OCHOME") "/.local/share/opencode"))
   (subpath (string-append (param "OCHOME") "/.local/state/opencode"))
   (subpath (string-append (param "OCHOME") "/.cache/opencode")))
+; The AI of one chat list neither reads nor changes the other's chats, and never what an opening without the sandbox uses (agent.sh).
+(deny file-read* file-write* (subpath (param "OTHER")) (subpath (param "OTHER2")) (subpath (param "OTHER3")) (subpath (param "OTHER4"))
+  (subpath (string-append (param "PROJ") "/.sessions/off")))
+; Renaming .sessions/ itself would move them out from under that rule.
+(deny file-write* (literal (string-append (param "KITW") "/.sessions")) (literal (string-append (param "PROJ") "/.sessions")))
 ; Hard links would let a write in output/ change an original file.
 (deny file-link)
 ; Secrets stay unreadable: the agent can also reach the web.
@@ -120,11 +126,16 @@
   (literal (string-append (param "ROOT") "/scripts/project/service.json"))
   (literal (string-append (param "ROOT") "/scripts/project-tor/service.json")))
 ; These start programs outside the sandbox (launchd, Finder/Terminal, Apple Events).
-(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
+(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl") (literal "/usr/sbin/networksetup"))
 (deny appleevent-send)
 ; The same doors without those programs: LaunchServices opens apps unsandboxed, and the preferences daemon writes any app's settings.
 (deny lsopen)
 (deny user-preference-write)
+; A system proxy set by the AI outlived its session and cut the whole Mac off (25/12/2026). The second rule is the VPN.
+(deny mach-lookup (global-name "com.apple.SystemConfiguration.helper"))
+(deny mach-lookup (global-name-prefix "com.apple.SystemConfiguration.PPPController") (global-name-prefix "com.apple.nesessionmanager") (global-name "com.apple.nehelper"))
+; These change Wi-Fi.
+(deny mach-lookup (global-name "com.apple.airportd") (global-name "com.apple.wifi-xpc") (global-name-prefix "com.apple.private.corewifi"))
 ; It stops the session's own programs only, so `pkill node` leaves the user's other programs alone. No debugger: one could take those over.
 (deny signal)
 (allow signal (target same-sandbox))

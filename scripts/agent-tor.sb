@@ -1,7 +1,8 @@
 (version 1)
 ; Tor mode: the agent's own sandbox. Imports the normal profile (all its file rules) and then
-; restricts egress to localhost, so an external connection can only leave via the Tor SOCKS port
-; (127.0.0.1:9050), where Tor (a service outside the sandbox) makes the real connection. The allow is
+; restricts egress to localhost, so an external connection can only leave via Tor (127.0.0.1:9050, a service
+; outside the sandbox, which makes the real connection). agent.sh points the tools at the session's filter (9224),
+; which passes them on to Tor under the session's name. The allow is
 ; localhost:* and not just :9050 because opencode --standalone runs its own loopback server on a
 ; random port; narrowing it to fixed ports breaks opencode.
 ; What this guarantees: no direct non-localhost socket, so a tool that ignores the proxy cannot open an
@@ -11,6 +12,7 @@
 ; (opencode and the browser use socks5h), so normal use leaks nothing. A localhost service that itself
 ; bridges to the internet (ego, a local proxy) would still bypass Tor; ego is refused in agent.sb and at
 ; startup, but other local bridges are out of scope for an IP-layer sandbox.
+; `localhost` in these rules includes this Mac's own network address, so services on it can be reached in Tor mode.
 ; BASE must be the absolute path of scripts/agent.sb (agent.sh passes it).
 (import (param "BASE"))
 (deny network-outbound)
@@ -18,5 +20,8 @@
 ; The open-mode browser (scripts/tor-browser --open, 9223) and its filter (9225) go out with the real IP:
 ; a Tor-mode agent must not reach either.
 (deny network-outbound (remote ip "*:9223") (remote ip "*:9225"))
-; ngrok's control page (4040, the next ports for a second and third one) can open tunnels, outside Tor.
+; The control page of a tunnel program the user runs, such as ngrok's (4040, the next ports for a second and third one), can open tunnels outside Tor.
 (deny network-outbound (remote ip "*:4040") (remote ip "*:4041") (remote ip "*:4042"))
+; macOS fetches pages (WebKit) and background downloads in processes of its own, outside this sandbox and so outside Tor.
+(deny mach-lookup (xpc-service-name-prefix "com.apple.WebKit"))
+(deny mach-lookup (global-name-prefix "com.apple.nsurlsessiond"))

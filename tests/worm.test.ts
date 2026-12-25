@@ -155,7 +155,7 @@ if (import.meta.main) {
     const worm = createWorm(seeded(seed)), state = restless(seed), old: Picture[] = []
     let before = "", clear = true
     for (let time = 0, ms = 0; time < 900; time += ms / 1000) {
-      const [mood, wired] = state(time), t0 = performance.now(), p = worm.step(ms, mood, wired, seed % 2 > 0 && time % 200 > 100)
+      const [mood, wired] = state(time), t0 = performance.now(), p = worm.step(ms, mood, wired)
       spent += performance.now() - t0; steps++
       const { px, text } = p, was = old[0], name = what(p), at = head(px), where = () => `seed ${seed}, ${time.toFixed(2)} s, ${mood}${wired ? ", wired" : ""}`
       if (things(px) < 5) clear = true
@@ -213,10 +213,8 @@ if (import.meta.main) {
   check(jobs[0].every((shots) => { const y = tops(shots), up = y.indexOf(Math.min(...y)); return y[up] < 8 && y.slice(up).some((v) => v > y[up] + 1) && !shots.some((s) => s.time < shots[0].time + 4 && count(s.px, AMBER)) }), "after a short job he rears up and nods")
   check(jobs[1].every((shots) => Math.min(...tops(shots.map((s) => ({ ...s, px: s.px.map((c) => (skin(c) ? c : 0)) })))) < 3 && shots.some((s) => count(s.px, AMBER) > 2)), "after a minute of work he leaps, and there is confetti")
   check(jobs[2].every((shots) => shots.find((s) => MOOD[s.name] === "idle")?.name === "sleep"), "after ten minutes of work he drops, and sleeps")
-  const calls = (swollen: boolean) => seeds.slice(0, 4).map((seed) => { const w = createWorm(seeded(seed)), out: { time: number; px: number[] }[] = []; for (let time = 0, ms = 0; time < 1200; time += ms / 1000) { const p = w.step(ms, time % 60 < 30 ? "doing" : "thinking", false, swollen); if (p.tap) out.push({ time, px: p.px }); ms = p.wait } return out })
-  const taps = calls(false)
+  const taps = seeds.slice(0, 4).map((seed) => { const w = createWorm(seeded(seed)), out: { time: number; px: number[] }[] = []; for (let time = 0, ms = 0; time < 1200; time += ms / 1000) { const p = w.step(ms, time % 60 < 30 ? "doing" : "thinking", false); if (p.tap) out.push({ time, px: p.px }); ms = p.wait } return out })
   check(taps.every((t) => t.length > 3 && t.length < 30 && t.every(({ time, px }, i) => px.some((c, p) => p % W === W - 1 && p > 11 * W && skin(c)) && (i % 2 ? time - t[i - 1].time < 1.5 : !i || time - t[i - 1].time > 60))), "now and then he taps twice on the wall by the tank", taps.map((t) => t.map(({ time }) => Math.round(time))))
-  check(calls(true).every((t) => !t.length), "a swollen brain he does not touch")
   const nights = seeds.slice(0, 3).map((seed) => { const w = createWorm(seeded(seed)), out: [string, number][] = []; for (let time = 0, ms = 0; time < 5400; time += ms / 1000) { const p = w.step(ms, "idle", false), n = rare(p); if (n && time - (out.at(-1)?.[1] ?? -99) > 20) out.push([n, time]); else if (n) out.at(-1)![1] = time; ms = p.wait } return out })
   check(nights.every((n) => n.length > 3 && n.every(([, time], i) => !i || time - n[i - 1][1] > 590) && new Set(n.map(([a]) => a)).size === 2), "a surprise at most every ten minutes", nights.map((n) => n.map(([a, t]) => `${a} ${Math.round(t)}`)))
 

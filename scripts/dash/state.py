@@ -1,10 +1,11 @@
 """Dashboard state and hand-off. Stdlib only, no curses, so it is unit-testable."""
-import os, re, shutil, stat, subprocess
+import hashlib, os, re, shutil, stat, subprocess
 
 KIT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 BACKUP_NOTE = os.path.expanduser("~/Library/Application Support/Lokal/backup-folder")
-NGROK_TOKEN = os.path.join(os.path.dirname(BACKUP_NOTE), "ngrok-token")  # agent.sh reads it; the sandbox hides it from the agent
 OWN = {"brain", "output", ".sessions"}  # the project's own folders: a source never merges into them
+BEFORE = os.path.join(os.path.dirname(BACKUP_NOTE), "before-no-sandbox.json")  # Lokal's files as they were before a session without the sandbox
+UNCHECKED = {"projects", "brain", "work", "models", ".sessions", ".superpowers", ".impeccable"}  # what sandboxed sessions and dev tools write, and the model
 
 
 def valid_project_name(name, existing):
@@ -81,29 +82,6 @@ def last_backup_folder():
         return ""
 
 
-def save_ngrok_token(typed):
-    """Save the token, or delete it for "remove". Takes ngrok's own `ngrok config add-authtoken <token>` line too. The error never repeats what was typed."""
-    token = (typed.split() or [""])[-1]
-    if token == "remove":
-        if os.path.exists(NGROK_TOKEN):
-            os.unlink(NGROK_TOKEN)
-        return
-    if not re.fullmatch(r"[A-Za-z0-9_-]{20,}", token):
-        raise ValueError("That is not an ngrok token. Copy it again from dashboard.ngrok.com")
-    os.makedirs(os.path.dirname(NGROK_TOKEN), exist_ok=True)
-    new = NGROK_TOKEN + ".new"
-    if os.path.lexists(new):
-        os.unlink(new)  # left by a crash; an existing file would keep its own mode
-    try:
-        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(token + "\n")
-        os.replace(new, NGROK_TOKEN)
-    except OSError:
-        if os.path.lexists(new):
-            os.unlink(new)
-        raise
-
-
 def back_up(folder, kit=KIT):
     """Copy every project and brain to <folder>/Lokal backup, new and changed files only. Returns that path.
     Files deleted here stay in the backup. Left out: .sessions (chats, browser, Python packages), the model and links.
@@ -140,6 +118,51 @@ def list_projects(kit):
         return []
 
 
+def fingerprint(kit):
+    """Lokal's own files as {path in the kit: permission bits and SHA-256, link target or "unreadable"}.
+    A node_modules folder is one entry: that it is there."""
+    found = {}
+
+    def lost(e):
+        found[os.path.relpath(e.filename, kit)] = "unreadable"
+
+    for folder, dirs, files in os.walk(kit, onerror=lost):
+        at = os.path.relpath(folder, kit)
+        if at == ".":
+            dirs[:] = [d for d in dirs if d not in UNCHECKED]
+        elif at == ".git":
+            dirs[:], files = [d for d in dirs if d == "hooks"], [f for f in files if f in ("config", "commondir", "config.worktree")]
+        if "node_modules" in dirs:
+            dirs.remove("node_modules")
+            path = os.path.join(folder, "node_modules")
+            found[os.path.normpath(os.path.join(at, "node_modules"))] = "link to " + os.readlink(path) if os.path.islink(path) else "folder"
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:  # walk does not follow those
+            if name == ".DS_Store":  # the Finder writes it
+                continue
+            path, key = os.path.join(folder, name), os.path.normpath(os.path.join(at, name))
+            try:
+                mode = os.lstat(path).st_mode
+                if stat.S_ISLNK(mode):
+                    found[key] = "link to " + os.readlink(path)
+                elif stat.S_ISREG(mode):
+                    digest = hashlib.sha256()
+                    with open(path, "rb") as f:
+                        for block in iter(lambda: f.read(1 << 20), b""):
+                            digest.update(block)
+                    found[key] = f"{stat.S_IMODE(mode):o} {digest.hexdigest()}"
+                else:  # opening a pipe would wait for ever
+                    found[key] = "not a file"
+            except OSError:
+                found[key] = "unreadable"
+    return found
+
+
+def changed(before, after):
+    """The paths that differ between two fingerprints, sorted."""
+    return [p + (" (new)" if p not in before else " (gone)" if p not in after else "")
+            for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)]
+
+
 def versions(text):
     """CHANGELOG.md as [(number, title, notes)], in file order: newest first. The number is a tuple, so 1.10 is newer than 1.9."""
     found = []
@@ -162,7 +185,7 @@ def history(kit):
 
 
 def take_request(kit, name):
-    """What the sidebar asked for as (switch, on, chat), or None. Always deletes the file.
+    """The Tor switch the sidebar asked for, as (on, chat), or None. Always deletes the file.
     The AI can write it too, so anything but the one exact form is dropped, and no link is followed or pipe waited for."""
     try:
         folder = os.open(os.path.join(kit, "projects", name, ".sessions"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -183,8 +206,8 @@ def take_request(kit, name):
         return None
     finally:
         os.close(folder)
-    m = re.fullmatch(r"(tor|ngrok) (on|off) (new|ses_[A-Za-z0-9]{1,80})", text)
-    return (m[1], m[2] == "on", m[3]) if m else None
+    m = re.fullmatch(r"tor (on|off) (new|ses_[A-Za-z0-9]{1,80})", text)
+    return (m[1] == "on", m[2]) if m else None
 
 
 class State:
@@ -194,8 +217,8 @@ class State:
         # Tor has been explained; the window has been asked to grow.
         self.kept, self.lpm, self.explained, self.widened = False, None, False, False
         self.history, self.offered = [], False  # the versions up to this one; the update has been offered
-        # Also for the whole run: projects get the ngrok token; the chat list ("open" or "tor") a project keeps after a Tor switch in a chat.
-        self.ngrok, self.lists = True, {}
+        self.proxy_left = []  # proxies on this Mac that the user chose to keep on in this run
+        self.lists = {}  # also for the whole run: the chat list ("open" or "tor") a project keeps after a Tor switch in a chat
 
     def handle_key(self, key):
         last = max(len(self.projects) - 1, 0)
@@ -222,16 +245,16 @@ class State:
             return "back-up"
         elif key == "u":
             return "update"
-        elif key == "k":
-            return "ngrok"
         elif key == "v":
             return "history"
         elif key == "o" and self.projects:
             return "output"
+        elif key == "s" and self.projects:
+            return "no-sandbox"
         return None
 
 
-def start_command(s, kit, chat=""):
+def start_command(s, kit, chat="", sandbox=True):
     """argv and env overrides for scripts/start.sh. chat: "" for the last one, "new" for the start screen, or a chat's id."""
     if not s.projects:
         raise ValueError("no project to start")
@@ -240,7 +263,7 @@ def start_command(s, kit, chat=""):
     perf = ("kept" if s.kept else "y") if s.perf else "n"
     return argv, {"START_TOR": "y" if s.tor else "n", "START_PERF": perf, "LOKAL_UI": "1",
                   "LOKAL_SWITCH": os.path.join(kit, "projects", name, ".sessions", "switch"), "LOKAL_CHAT": chat,
-                  "LOKAL_LIST": s.lists.get(name, ""), "LOKAL_NGROK": "on" if s.ngrok else "off"}
+                  "LOKAL_LIST": s.lists.get(name, ""), "LOKAL_SANDBOX": "on" if sandbox else "off"}  # always set, over one in the shell
 
 
 def fits(cols, rows):

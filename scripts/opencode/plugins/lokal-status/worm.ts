@@ -78,7 +78,7 @@ export function createWorm(random: () => number = Math.random) {
   let px: number[] = [], text: Picture["text"] = [], bits: Bit[] = [], behind = false, deep = H
   let to: number[] = [], at: number[] = [], shape: number[] = [], blend = 1, gap = 0 // the head's corner, then the body from the neck to the tip of the tail: the pose, where he is, and with the swing of his tail
   let lid = 1, look = 1, down = 2, mouth = 0, eyes = 0, front = 0, smile = 0, face = { lid: 1, look: 1, down: 2, mouth: 0, eyes: 0, front: 0, smile: 0 } // as it is, and as it should be
-  let time = 0, beat = 0, rate = 1, wide = 0, high = false, away = false, kind: Mood = "idle", quiet = 9, worked = 0, sick = false, tap = false
+  let time = 0, beat = 0, rate = 1, wide = 0, high = false, away = false, kind: Mood = "idle", quiet = 9, worked = 0, tap = false
   let now = "sleep", next = "", walk = false, busy = false, t = 0, until = 30, set = 0 // set: the furniture, 0 away to 1 in place
   let gag = "", g = 0, play = false, seen = 0, rest = 3 // seen: what belongs to the gag, 0 to 1
   let foot = { x: 10, go: 0, u: 0, side: 1 }, blink = 3, twitch = 1, heat = 0
@@ -626,20 +626,14 @@ export function createWorm(random: () => number = Math.random) {
     visit: {
       once: true, x: 19, gags: {},
       live() {
-        if (sick) { // it is swollen: he would rather not touch it
-          const k = span(t, 0.2, 4.4, 0.5), back = ease((t - 1.6) * 3)
-          stand(19 - 3.5 * k * back + 0.4 * sin(time * 30) * k * back, 11 - 4 * k, [21 - 2 * k * back, 13.4], [17, 14], [12, 14])
-          face.look = 2; face.eyes = k * back; face.mouth = 0.7 * k * back; face.down = 2
-        } else {
-          const k = ease((t - 0.2) * 2) * ease((4.9 - t) * 2), hit = max(span(t, 1.5, 1.86, 0.17), span(t, 2.05, 2.41, 0.17)), told = t > 3.6
-          stand(19 + 2 * k, 11 - 4 * k, [21 - 1.5 * k, 13.5], [17 + 2.4 * k, 14], [12 + (13 - 2.6 * hit) * k, 14 - 1.2 * hit])
-          face.look = 2; face.down = t > 2.6 ? 1 : 2; face.front = told ? 1 : 0; face.smile = told ? 1 : 0
-          if (at[18] > 24.4 && away) { tap = true; away = false }
-          if (at[18] < 23.6 && hit) away = true
-        }
+        const k = ease((t - 0.2) * 2) * ease((4.9 - t) * 2), hit = max(span(t, 1.5, 1.86, 0.17), span(t, 2.05, 2.41, 0.17)), told = t > 3.6
+        stand(19 + 2 * k, 11 - 4 * k, [21 - 1.5 * k, 13.5], [17 + 2.4 * k, 14], [12 + (13 - 2.6 * hit) * k, 14 - 1.2 * hit])
+        face.look = 2; face.down = t > 2.6 ? 1 : 2; face.front = told ? 1 : 0; face.smile = told ? 1 : 0
+        if (at[18] > 24.4 && away) { tap = true; away = false }
+        if (at[18] < 23.6 && hit) away = true
         if (t > 5) until = 0
       },
-      draw() { him(); if (sick) { const u = (t * 0.8) % 1; dot(at[0] - 1, at[1] + 1 + 3 * u, WHITE, 0.7 * span(t, 1.8, 4.2, 0.3) * span(u, 0, 1, 0.3)) } },
+      draw() { him() },
     },
   }
   /** His nightcap, its tip on the side away from his tail. down: he hangs head first. */
@@ -691,7 +685,7 @@ export function createWorm(random: () => number = Math.random) {
     if (awake && !walk && to[1] > 1) to[1] -= 0.55 * ease(0.5 + 2 * sin(beat * 2))
     if (idle && !habit) {
       if ((dart -= dt) < 0) { face.look = 3 - face.look; face.down = 2; if (dart < -0.4) dart = 2 + 4 * random() }
-      if ((glance -= dt) < 0) { if (sick) { face.look = 2; face.eyes = 0.8; to[0] -= 1.3 } else { face.front = 1; face.smile = fond ? 1 : 0 } face.down = 2; // over to the swollen brain, or at you
+      if ((glance -= dt) < 0) { face.front = 1; face.smile = fond ? 1 : 0; face.down = 2; // at you
         if (glance < -1.4) { glance = 6 + 9 * random(); fond = random() < 0.5 } }
       if ((itch -= dt) < 0) { habit = pick("habit", Object.keys(HABITS)); q = 0; itch = 12 + 16 * random() }
     }
@@ -731,7 +725,7 @@ export function createWorm(random: () => number = Math.random) {
       go(extra || other())
     }
     if (kind === "idle") worked = 0
-    if (visit < 0 && now === "visit") visit = (sick ? 50 : 110) + 80 * random()
+    if (visit < 0 && now === "visit") visit = 110 + 80 * random()
     if (next) {
       if (!play) set = max(0, set - dt / (acts[now].props ? 1.2 : 0.7))
       if (!set && !seen) { now = next; next = ""; t = 0; until = 21 + 19 * random(); blend = 0; held = away = false; bar = 13; foot.x = at[0]; foot.u = 1; foot.go = 0; walk = acts[now].x !== undefined; if (!walk) foot.side = foot.x < 7 ? 1 : foot.x > 14 ? -1 : foot.side; page = 1; pace = 0; up = 0; leap = 0; chalk = 0; marks = []; leg = -1; found = 0; sunk = H; soil = Array(W * H).fill(1); flick = 1; slide = 0 }
@@ -793,8 +787,8 @@ export function createWorm(random: () => number = Math.random) {
   lie(10); at = to; bend()
 
   return {
-    step(ms: number, mood: Mood, wired: boolean, swollen = false): Picture {
-      tap = false; sick = swollen
+    step(ms: number, mood: Mood, wired: boolean): Picture {
+      tap = false
       if (ms > 0) tick(ms, mood, wired)
       px = Array(W * H).fill(0); text = []
       acts[now].draw(set)

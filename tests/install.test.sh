@@ -21,6 +21,12 @@ install kit < /dev/null; check "started by Lokal it finishes and leaves the vers
 check "and puts the icon on the Desktop" [ -x "$T/home/Desktop/Lokal.command" ]
 rm -rf "$KIT/models"; prog "$T/bin/du" 'echo "25165824 x"'; FREE=21 install kit < /dev/null; check "a download that stopped goes on: 24 of 31 GB here, 21 GB free" [ $? = 0 ]
 prog "$T/bin/du" 'echo "0 x"'; rm -rf "$KIT/models"; FREE=21 install kit < /dev/null; check "with nothing downloaded 21 GB is too little" [ $? = 1 ]; rm "$T/bin/du"; install kit < /dev/null
+# With an older tested OpenCode here and a newer one at Homebrew, an update is offered only to a version that Lokal was tried with.
+cp "$T/brew/bin/brew" "$T/brew.was"; row() { install kit < /dev/null; grep '^ *opencode ' "$T/out" | tr -s ' '; }
+for v in 2.6.7:"update available" 2.6.8:"newer than tested, left as is"; do
+  { echo '#!/bin/bash'; echo "case \"\$1 \$2 \$3\" in 'list --versions opencode') echo opencode 2.5.1; exit ;; 'info --formula opencode') echo '==> opencode: stable ${v%%:*} (bottled)'; exit ;; esac"; tail -n +2 "$T/brew.was"; } > "$T/brew/bin/brew"
+  check "OpenCode 2.5.1 here, ${v%%:*} at Homebrew: ${v#*:}" grep -q "${v#*:}" <<<"$(row)"
+done; cp "$T/brew.was" "$T/brew/bin/brew"
 echo mine >> "$KIT/CHANGELOG.md"; rm -rf "$KIT/models"; : > "$T/downloads"; install < "$ROOT/install.sh"; check "a kit changed by hand is kept, and nothing is downloaded for the version it did not get" [ "$? $(version | tail -1) $(cat "$T/downloads")" = "1 mine " ]
 git -C "$KIT" checkout -q CHANGELOG.md; touch "$T/pinned"; echo "$(git -C "$KIT" rev-parse HEAD) 1" > "$KIT/.git/lokal-update"
 install < "$ROOT/install.sh"; check "the install line updates, also when Homebrew cannot update a tool" [ "$? $(version)" = "0 new" ]

@@ -8,11 +8,16 @@ fi
 # A fresh Mac has no Homebrew on the login-shell PATH (serve.sh calls a bare llama-server).
 LOKAL_BREW=${LOKAL_BREW:-/opt/homebrew/bin/brew}
 [ -x "$LOKAL_BREW" ] && eval "$("$LOKAL_BREW" shellenv)"
+unset LOKAL_SANDBOX   # only the launcher's S turns the sandbox off, after its warning
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 START=$ROOT/scripts/start.sh
+# The token an older Lokal saved; no screen can remove it now. shortcut: drop this line a few versions after 1.5
+rm -f "$HOME/Library/Application Support/Lokal/ngrok-token" "$HOME/Library/Application Support/Lokal/ngrok-token.new"
 [ ! -e "$ROOT/.git/lokal-update" ] || "$ROOT/scripts/update.sh" --undo || exit 1   # an update runs, or was broken off
 cols=$(tput cols 2>/dev/null); rows=$(tput lines 2>/dev/null)
 if [ $# -eq 0 ] && command -v python3 >/dev/null 2>&1 && [ "${cols:-0}" -ge 80 ] 2>/dev/null && [ "${rows:-0}" -ge 24 ] 2>/dev/null; then
   exec python3 "$ROOT/scripts/dash/ui.py" "$ROOT"
 fi
+[ ! -e "$HOME/Library/Application Support/Lokal/before-no-sandbox.json" ] ||
+  echo "launch: Lokal has files to check after a session without the sandbox. Open Lokal in a window of at least 80×24, without a project name." >&2
 exec "$START" "$@"

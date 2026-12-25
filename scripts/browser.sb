@@ -23,3 +23,8 @@
 ; No launching programs outside the sandbox.
 (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl"))
 (deny appleevent-send)
+; The same doors as in agent.sb and agent-tor.sb: other apps, app settings, network settings, VPN, Wi-Fi, and macOS's own downloads.
+(deny lsopen user-preference-write mach-priv-task-port)
+(deny mach-lookup (global-name "com.apple.SystemConfiguration.helper") (global-name-prefix "com.apple.SystemConfiguration.PPPController")
+  (global-name-prefix "com.apple.nesessionmanager") (global-name "com.apple.nehelper") (global-name "com.apple.airportd") (global-name "com.apple.wifi-xpc")
+  (global-name-prefix "com.apple.private.corewifi") (global-name-prefix "com.apple.nsurlsessiond") (xpc-service-name-prefix "com.apple.WebKit"))
